@@ -1,0 +1,14 @@
+{
+  "bundle_id": "org.zhiyu.driver.ZhiyuBacklight",
+  "executable": "ZhiyuBacklight",
+  "class_name": "ZhiyuBacklight",
+  "matching": {
+    "IOProviderClass": "IOPlatformExpertDevice"
+  },
+  "dependencies": {
+    "com.apple.kpi.bsd": "26.0",
+    "com.apple.kpi.iokit": "26.0",
+    "com.apple.kpi.libkern": "26.0",
+    "com.apple.kpi.mach": "26.0"
+  }
+}

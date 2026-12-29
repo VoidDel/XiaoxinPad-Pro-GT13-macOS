@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+/out/
+/cache/
+__pycache__/
+*.pyc
+
+# Extracted Lenovo / Qualcomm vendor firmware binaries (never committed to git)
+firmware/vendor/zhiyu/*
+!firmware/vendor/zhiyu/README.md

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+name: TB378FC Host Verification
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host test compilers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang g++ python3
+      - name: Run TB378FC board & driver verification suite
+        run: python3 tests/zhiyu/run_zhiyu_tests.py
