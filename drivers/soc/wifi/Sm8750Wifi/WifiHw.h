@@ -655,9 +655,12 @@ constexpr uint32_t kWmiCfgNumVdevs = 4, kWmiCfgNumPeers = 16, kWmiCfgNumTids = 3
                    kWmiCfgNumMulticastFilterEntries = 0x20, kWmiCfgNumWowFilters = 0x16, kWmiCfgRxBatchmode = 1,
                    kWmiCfgPeerMapUnmapVersion = 1, kWmiCfgUsePdevId = 1;
 // The two flag words of that structure, as this firmware's own host always sends them: the 64-bit channel-information form and
-// the acknowledgement signal strength in flag1; "work out the next beacon count" and "no address-table indications" in flags2.
+// the acknowledgement signal strength in flag1; RX peer metadata V1A (bits 5:4 = 2, matching Linux ath12k wifi7/wmi.c
+// ATH12K_PEER_METADATA_V1A — required by Lenovo WCN7860 firmware WLAN.GNG.1.0-03969.5 which leaves the V0 peer_metadata
+// callback NULL and crashes WLAN_TX_DE on first data TX if bits 5:4 are 0), "work out the next beacon count", and
+// "no address-table indications" in flags2.
 constexpr uint32_t kWmiCfgFlag1 = (1u << 5) | (1u << 18);
-constexpr uint32_t kWmiCfgFlags2 = (1u << 9) | (1u << 18);
+constexpr uint32_t kWmiCfgFlags2 = (2u << 4) | (1u << 9) | (1u << 18);
 constexpr uint32_t kWmiMaxMemRequests = 32;       // how many the firmware may ask for in its service-ready event
 constexpr uint32_t kWmiPdevIdSoc = 0;
 // A station virtual device, and the scan this level runs on it.
