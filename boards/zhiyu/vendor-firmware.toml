@@ -5,7 +5,7 @@
 # Note: ZUXOS 2.0.10.169 / .278 have OEM-signed gen80000_zap.mbn and vpu35_4v.mbn with different
 # hashes from .252; tools/extract-zuxos-fw.py supports multi-version Lenovo certificate verification.
 
-release = "TB378_ZUXOS_2.0.10.252"
+release = "TB378_ZUXOS_2.0.10.278"
 
 [[file]]
 path = "Adreno830/gen80000_gmu.bin"
@@ -28,14 +28,14 @@ source = "vendor/firmware/gen80000_aqe.fw"
 [[file]]
 path = "Adreno830/gen80000_zap.mbn"
 size = 12088
-sha256 = "5555a2410ef5ed34faa91795f0d06c5116b84db3f46aca41c53983d9523ca24c"
+sha256 = "7003ccee821a7e5b991e28e5eff7d8a03cf3f2316ce01f871c30f987d079e237"
 source = "vendor/firmware/gen80000_zap.mbn"
-note = "Lenovo OEM-signed ZAP shader (differs across ZUXOS releases)"
+note = "Lenovo OEM-signed ZAP shader (ZUXOS 2.0.10.278 / .169)"
 
 [[file]]
 path = "Sm8750Video/vpu35_4v.mbn"
 size = 2409160
-sha256 = "523468f5bc86d740a22bccdcabf7365747b8f4ddce3fdc642a41e1ca9263debc"
+sha256 = "2f3a730246155072f45ea30b040f702f1a6e634f8fe26408158ea705863093fe"
 source = "vendor/firmware/vpu35_4v.mbn"
 note = "Lenovo OEM-signed Iris VPU 3.5 firmware (differs across ZUXOS releases)"
 

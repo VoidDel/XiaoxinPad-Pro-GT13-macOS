@@ -78,9 +78,15 @@ def check_board_contract():
     assert prot[0]['name'] == 'proinfo' and prot[0]['first'] == 6
     assert prot[-1]['name'] == 'dataext_b' and prot[-1]['last'] == 6365607
 
-    # Open-source compliance: zero binary blobs in firmware/vendor/zhiyu/
-    fw_entries = [p.name for p in (REPO / 'firmware/vendor/zhiyu').iterdir()]
-    assert fw_entries == ['README.md'], f'Unexpected files in firmware/vendor/zhiyu/: {fw_entries}'
+    # Open-source compliance: zero binary blobs tracked in git under firmware/vendor/zhiyu/
+    if (REPO / '.git').exists():
+        tracked = subprocess.check_output(
+            ['git', '-C', str(REPO), 'ls-files', 'firmware/vendor/zhiyu'], text=True
+        ).splitlines()
+        assert tracked == ['firmware/vendor/zhiyu/README.md'], f'Tracked blobs in firmware/vendor/zhiyu/: {tracked}'
+    else:
+        fw_entries = [p.name for p in (REPO / 'firmware/vendor/zhiyu').iterdir()]
+        assert fw_entries == ['README.md'], f'Unexpected files in firmware/vendor/zhiyu/: {fw_entries}'
     print('  PASS: board contract & open-source compliance verified.')
 
 

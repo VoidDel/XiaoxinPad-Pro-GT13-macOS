@@ -93,8 +93,8 @@ void ZhiyuCoverHID::free()
 
 IOReturn ZhiyuCoverHID::newReportDescriptor(IOMemoryDescriptor **descriptor) const
 {
-    const uint8_t *src = isTrackpad_ ? erhaimt::kDescriptor : erhaikbd::kKeyboardDescriptor;
-    const size_t len = isTrackpad_ ? sizeof(erhaimt::kDescriptor) : sizeof(erhaikbd::kKeyboardDescriptor);
+    const uint8_t *src = isTrackpad_ ? erhaimt::kTrackpadDescriptor : erhaikbd::kKeyboardDescriptor;
+    const size_t len = isTrackpad_ ? sizeof(erhaimt::kTrackpadDescriptor) : sizeof(erhaikbd::kKeyboardDescriptor);
     auto *buf = IOBufferMemoryDescriptor::withBytes(src, len, kIODirectionNone);
     if (!buf) return kIOReturnNoMemory;
     *descriptor = buf;
@@ -129,6 +129,7 @@ class ZhiyuKeyboard : public IOService {
     ZhiyuCoverHID *tpHid_ = nullptr;
     zhiyupogo::StreamFramer framer_;
     erhaimt::FrameClock tpClock_;
+    erhaiwire::Contacts lastTp_ = {};
     erhaibacklight::KeyWatch brightnessKeys_;
     bool running_ = false;
     bool attached_ = false;
@@ -164,22 +165,20 @@ void ZhiyuKeyboard::sendHostCommand(const uint8_t *plain, size_t len)
 void ZhiyuKeyboard::publishTouchpad(const zhiyupogo::TouchpadReport &tp)
 {
     if (!tpHid_) return;
-    erhaimt::InputContact contacts[zhiyupogo::kTpMaxSlots] = {};
-    unsigned valid = 0;
+    erhaiwire::Contacts now = {};
+    now.buttons = tp.leftButton ? 1u : 0u;
     for (unsigned i = 0; i < tp.fingerCount && i < zhiyupogo::kTpMaxSlots; ++i) {
         const auto &c = tp.fingers[i];
-        if (!c.down || !c.validFinger) continue;
-        contacts[valid].id = c.slot;
-        contacts[valid].x = c.x;
-        contacts[valid].y = c.y;
-        contacts[valid].tip = true;
-        ++valid;
+        if (!c.down || c.slot >= erhaiwire::Contacts::slotCount) continue;
+        auto &dst = now.slots[c.slot];
+        dst.x = c.x;
+        dst.y = c.y;
+        dst.flags = c.validFinger ? 3u : 2u;
     }
-    uint8_t report[sizeof(erhaimt::kDescriptor)] = {};
-    const size_t rlen = erhaimt::encodeFrame(contacts, valid, tp.leftButton,
-                                             tpClock_.stamp(erhaiuart::milliseconds()),
-                                             report, sizeof(report));
-    if (rlen > 0) tpHid_->pushReport(report, rlen);
+    erhaimt::InputReport report = {};
+    report.encode(lastTp_, now, erhaimt::surface, tpClock_.next(erhaiuart::milliseconds()));
+    lastTp_ = now;
+    if (report.length > 0) tpHid_->pushReport(report.bytes, report.length);
 }
 
 void ZhiyuKeyboard::handlePlainPacket(const uint8_t *pkt, size_t len)

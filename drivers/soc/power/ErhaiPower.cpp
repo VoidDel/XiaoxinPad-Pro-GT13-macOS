@@ -994,6 +994,7 @@ static void worker(void *, wait_result_t) {
 // A board whose live device tree has the gauge: DarwinLoader's /chosen/erhai-battery-gauge, its 7-bit address. Its
 // fields are the gauge's from then on, unknown when the bus cannot be taken.
 static void gaugeStart() {
+#ifdef ERHAI_GAUGE_TLMM
     IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
     OSData *d = chosen ? OSDynamicCast(OSData, chosen->getProperty("erhai-battery-gauge")) : nullptr;
     uint32_t address = 0;
@@ -1007,6 +1008,7 @@ static void gaugeStart() {
     if (gaugeReady) gaugeBus.take(sm8750tlmm::i2cTiming(sm8750i2c::kStandardModeNs, kGaugeStretchNs));
     else IOLog("ErhaiPower: battery gauge at %#x: the I2C pins do not map; the battery stays unknown\n", address);
     number("BatteryGaugeAddress", address);
+#endif
 }
 static bool start(IOService *service) {
     if (runtime.service) return false;

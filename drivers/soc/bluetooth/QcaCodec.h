@@ -167,19 +167,20 @@ inline bool hex(char *out, size_t cap, size_t &at, uint32_t v, unsigned minDigit
   return true;
 }
 }  // namespace detail
-inline bool rampatchName(char *out, size_t cap, uint8_t rom)
+inline bool rampatchName(char *out, size_t cap, uint8_t rom, const char *prefix = "gng")
 {
   size_t at = 0;
   if (!cap) return false;
   out[0] = 0;
-  return detail::put(out, cap, at, "gngbtfw") && detail::hex(out, cap, at, rom, 2) && detail::put(out, cap, at, ".mbn");
+  return detail::put(out, cap, at, prefix) && detail::put(out, cap, at, "btfw") && detail::hex(out, cap, at, rom, 2) &&
+         detail::put(out, cap, at, ".mbn");
 }
-inline bool nvmName(char *out, size_t cap, uint8_t rom, uint16_t bid)
+inline bool nvmName(char *out, size_t cap, uint8_t rom, uint16_t bid, const char *prefix = "gng")
 {
   size_t at = 0;
   if (!cap) return false;
   out[0] = 0;
-  if (!detail::put(out, cap, at, "gngbtnv") || !detail::hex(out, cap, at, rom, 2)) return false;
+  if (!detail::put(out, cap, at, prefix) || !detail::put(out, cap, at, "btnv") || !detail::hex(out, cap, at, rom, 2)) return false;
   if (bid == 0 || bid == 0xffff) return detail::put(out, cap, at, ".bin");
   return detail::put(out, cap, at, ".b") && detail::hex(out, cap, at, bid, 2);
 }
@@ -541,9 +542,14 @@ inline int qcaSetup(const SetupIo &io, const SetupOptions &o, SetupResult &r, ui
   }
 
   s.announce(kStepRampatch, "the rampatch, read from the firmware partition");
-  if (!rampatchName(r.rampatch, sizeof r.rampatch, r.version.romCode)) return s.fail(kStepRampatch, kSetupArgument);
+  const char *fwPrefix = "gng";
+  if (!rampatchName(r.rampatch, sizeof r.rampatch, r.version.romCode, fwPrefix)) return s.fail(kStepRampatch, kSetupArgument);
   uint32_t bytes = 0;
-  if (io.fwSize(io.ctx, r.rampatch, &bytes)) return s.fail(kStepRampatch, kSetupNoFile);
+  if (io.fwSize(io.ctx, r.rampatch, &bytes)) {
+    fwPrefix = "brh";
+    if (!rampatchName(r.rampatch, sizeof r.rampatch, r.version.romCode, fwPrefix)) return s.fail(kStepRampatch, kSetupArgument);
+    if (io.fwSize(io.ctx, r.rampatch, &bytes)) return s.fail(kStepRampatch, kSetupNoFile);
+  }
   {
     uint8_t head[16] = {};
     const uint32_t headBytes = bytes < sizeof head ? bytes : uint32_t(sizeof head);
@@ -561,9 +567,9 @@ inline int qcaSetup(const SetupIo &io, const SetupOptions &o, SetupResult &r, ui
   if (!r.boardIdRead) r.boardId = 0;
 
   s.announce(kStepNvm, "the NVM, read from the firmware partition and patched");
-  if (!nvmName(r.nvm, sizeof r.nvm, r.version.romCode, r.boardId)) return s.fail(kStepNvm, kSetupArgument);
+  if (!nvmName(r.nvm, sizeof r.nvm, r.version.romCode, r.boardId, fwPrefix)) return s.fail(kStepNvm, kSetupArgument);
   if (io.fwSize(io.ctx, r.nvm, &bytes)) {
-    if (!nvmName(r.nvm, sizeof r.nvm, r.version.romCode, 0)) return s.fail(kStepNvm, kSetupArgument);
+    if (!nvmName(r.nvm, sizeof r.nvm, r.version.romCode, 0, fwPrefix)) return s.fail(kStepNvm, kSetupArgument);
     r.nvmFallback = true;
     if (io.fwSize(io.ctx, r.nvm, &bytes)) return s.fail(kStepNvm, kSetupNoFile);
   }
