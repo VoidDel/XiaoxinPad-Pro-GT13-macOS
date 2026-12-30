@@ -50,5 +50,20 @@ int main() {
     assert(warm.thrsh1Lowered==0);
     Fake v01; v01.hotAtLowest=kSts2Otst1; Torch older(v01.bus()); Survey s01; s01.revision=kRevisionV0p1; older.checkBootState(0,s01);
     assert(older.request(1,kOnMa,0).ma==1000 && v01.thrsh1Lowered==kOtst1MinV0p1);
-    puts("four-channel torch: PASS");
+    // TB378FC two-channel wiring (led-sources <1 4> -> mask 0x09, 200 mA max, status-profile levels 60/100/160/200).
+    Fake zhiyu;
+    Torch zt(zhiyu.bus(), kPair0Mask, 200);
+    const unsigned zhiyuLevels[] = {60u, 100u, 160u, 200u};
+    for (unsigned ma : zhiyuLevels) {
+        auto r = zt.request(1, ma, 0);
+        assert(r.lit && r.ma == ma && zhiyu.reg[kRegChanEn] == kPair0Mask);
+        assert(zhiyu.reg[kRegItarget0 + 0] == ma / 10 - 1 && zhiyu.reg[kRegItarget0 + 3] == ma / 10 - 1);
+        assert(zhiyu.reg[kRegItarget0 + 1] == 0 && zhiyu.reg[kRegItarget0 + 2] == 0);
+        assert(zhiyu.reg[kRegTorchClamp] == 19);
+    }
+    // Over-limit request clamps to 200 mA and never enables channels 1/2.
+    auto over = zt.request(2, 1000, 0);
+    assert(over.lit && over.ma == 200 && zhiyu.reg[kRegChanEn] == kPair0Mask);
+    assert(!zt.request(3, 0, 0).lit && zhiyu.reg[kRegChanEn] == 0);
+    puts("four-channel and TB378FC two-channel torch: PASS");
 }

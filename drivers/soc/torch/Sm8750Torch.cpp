@@ -123,6 +123,9 @@ SpmiPort gPort;
 sm8750spmi::Arbiter gArbiter;
 sm8750spmi::Apid gApid;
 uint64_t gSpmiCore, gSpmiCnfg, gSpmiObsv;
+uint8_t gChannelMask = kSm8750ChannelMask;
+unsigned gChannels = kSm8750Channels;
+unsigned gMaxMa = kHardMaxMa;
 Survey gSurvey;
 
 // ------------------------------------------------------------------------------------------------------ the control state
@@ -167,13 +170,13 @@ void reportSurvey(const Survey &s)
     const ChannelView v = s.channel(ch);
     const unsigned ua = v.ua();
     note("flash ch%u%s: itarget %u (%u.%u mA in %s steps) strobe %02x (%s) timer %02x (%s)%s", ch,
-         (kSm8750ChannelMask & (1u << ch)) ? " (erhai's lamp)" : " (not wired on erhai)", v.itarget, ua / 1000, ua % 1000 / 100,
+         (gChannelMask & (1u << ch)) ? " (wired)" : " (unused)", v.itarget, ua / 1000, ua % 1000 / 100,
          v.torchSteps ? "5 mA" : "12.5 mA", v.strobe, strobeName(v.strobe), v.timer,
          (v.timer & kTimerEnable) ? "safety timer on" : "safety timer off", v.on ? ", ON" : "");
   }
-  const Faults f = s.faults();
+  const Faults f = s.faults(gChannelMask);
   note("flash status1 %02x status2 %02x status3 %02x rt %02x: %s%s%s%s%s%s%s", s.reg[kRegStatus1], s.reg[kRegStatus2],
-       s.reg[kRegStatus3], s.reg[kRegIntRtSts], f.any() ? "" : "no fault on erhai's channels", f.shortCircuit ? "SHORT " : "",
+       s.reg[kRegStatus3], s.reg[kRegIntRtSts], f.any() ? "" : "no fault on wired channels", f.shortCircuit ? "SHORT " : "",
        f.open ? "OPEN " : "", f.timeout ? "TIMER-EXPIRED " : "", f.thermal ? "OVER-TEMPERATURE " : "",
        f.current ? "CURRENT-LIMIT " : "", f.voltage ? "LOW-SUPPLY" : "");
 }
@@ -185,7 +188,7 @@ void summary(const Survey &s, const char *refusal, char *out, unsigned size)
     return;
   }
   snprintf(out, size, "%s rev %02x %s; APID %d owner EE %u; ch0/ch1 itarget %u/%u ires %02x clamp %u; status %02x %02x %02x; %s",
-           s.fourChannel ? "4ch" : "other", s.revision, s.lit() ? "LIT" : s.moduleEn() ? "module-on" : "off", gApid.apid, gApid.owner,
+           s.fourChannel ? "4ch" : "other", s.revision, s.lit(gChannelMask) ? "LIT" : s.moduleEn() ? "module-on" : "off", gApid.apid, gApid.owner,
            s.reg[kRegItarget0] & kItargetMask, s.reg[kRegItarget0 + 1] & kItargetMask, s.reg[kRegIres] & 0x0f,
            s.reg[kRegTorchClamp] & kClampMask, s.reg[kRegStatus1], s.reg[kRegStatus2], s.reg[kRegStatus3],
            refusal ? "not writable" : "writable");
@@ -199,12 +202,12 @@ void logOutcome(const char *what, const Torch::Outcome &o, unsigned askedMa)
     return;
   }
   if (o.lit) {
-    note("on: %u mA (4 x %u mA, itarget %u, clamp %u) for %s; %u writes, %u read back; status %02x %02x %02x rt %02x, enables %02x %02x",
-         o.ma, o.ma / 4, itargetForMa(o.ma), clampForMa(kHardMaxMa), what, r.writes, r.readbacks, o.live.status1,
-         o.live.status2, o.live.status3, o.live.rt, o.live.moduleEn, o.live.chanEn);
+    note("on: %u mA (%u x %u mA, itarget %u, clamp %u) for %s; %u writes, %u read back; status %02x %02x %02x rt %02x, enables %02x %02x",
+         o.ma, gChannels, o.ma / gChannels, itargetForMa(o.ma, gChannels), clampForMa(gMaxMa, gChannels), what, r.writes,
+         r.readbacks, o.live.status1, o.live.status2, o.live.status3, o.live.rt, o.live.moduleEn, o.live.chanEn);
     if (askedMa && askedMa != o.ma)
       note("on: %u mA asked, %u mA set (the limit is %u mA%s, 5 mA steps a channel)", askedMa, o.ma, o.ceilingMa,
-           o.ceilingMa < kHardMaxMa ? " after the module's over-temperature derating" : "");
+           o.ceilingMa < gMaxMa ? " after the module's over-temperature derating" : "");
     return;
   }
   note("off (%s): %s; %u writes, %u read back%s", what, reasonName(o.reason), r.writes, r.readbacks, r.ok ? "" : "; A STEP FAILED");
@@ -288,9 +291,15 @@ bool Sm8750Torch::start(IOService *provider)
       read("spmi-config", gSpmiCnfg) && read("spmi-observer", gSpmiObsv) &&
       read("spmi-channels", kSpmiChnls);
   board->release();
-  if (!valid || sid > 15 || base > 0xffff || (base & 255) || mask != kSm8750ChannelMask || maxMa != kHardMaxMa) return false;
+  if (!valid || sid > 15 || base > 0xffff || (base & 255) || !mask || (mask & ~0x0full) ||
+      !maxMa || maxMa > kHardMaxMa || maxMa < channelCount(uint8_t(mask)) * kTorchStepUa / 1000u)
+    return false;
   kSid = uint32_t(sid); kBase = uint32_t(base); kPpid = uint16_t(sid << 8 | base >> 8);
-  note("start: sm8750-torch=%u (PM8550 SID %u flash %#x, PPID %#x)", gArgs.level, kSid, kBase, kPpid);
+  gChannelMask = uint8_t(mask);
+  gChannels = channelCount(gChannelMask);
+  gMaxMa = unsigned(maxMa);
+  note("start: sm8750-torch=%u (PM8550 SID %u flash %#x, PPID %#x, mask %#x, %u ch, max %u mA)",
+       gArgs.level, kSid, kBase, kPpid, gChannelMask, gChannels, gMaxMa);
   if (gArgs.level > 2) {
     note("sm8750-torch=%u: only levels 1 and 2 exist; running 2", gArgs.level);
     gArgs.level = 2;
@@ -347,7 +356,7 @@ void Sm8750Torch::run()
   stage(2, "the flash module's registers over the observer channel (read only)");
   gSurvey = survey(portBus(gPort));
   reportSurvey(gSurvey);
-  const char *refusal = writeRefusal(gSurvey, gApid.apid, gApid.owner);
+  const char *refusal = writeRefusal(gSurvey, gApid.apid, gApid.owner, gChannelMask);
   if (!refusal && gArgs.level >= 2 && !gPowerJoined) refusal = "could not register for synchronous power-off";
   char line[200];
   summary(gSurvey, refusal, line, sizeof line);
@@ -384,13 +393,13 @@ void Sm8750Torch::run()
   }
   gPort.chnl = &gChnlIo;
   IOLockLock(gLock);
-  gTorch.configure(portBus(gPort));
+  gTorch.configure(portBus(gPort), gChannelMask, gMaxMa);
   gReady = true;
   const Torch::Outcome o = gTorch.checkBootState(nowMs(), gSurvey);
   gTorch.describe(nowMs(), gState, sizeof gState);
   IOLockUnlock(gLock);
-  note("level 2: torch control on all four channels, %u mA unless asked otherwise; writes only to PPID %#x, %u allowlisted "
-       "registers", kOnMa, kPpid, unsigned(sizeof kWritable / sizeof kWritable[0]));
+  note("level 2: torch control on mask %#x (%u channels), %u mA max; writes only to PPID %#x, %u allowlisted registers",
+       gChannelMask, gChannels, gMaxMa, kPpid, unsigned(sizeof kWritable / sizeof kWritable[0]));
   if (o.reason == Reason::bootFoundOn) logOutcome("it was lit when the driver started", o, 0);
   publishState(this);
   serve();
@@ -506,8 +515,8 @@ IOReturn Sm8750Torch::setProperties(OSObject *properties)
   if (gArgs.level < 2 || !gLock) return kIOReturnUnsupported;
   if (callerPrivilege(current_task()) == CallerPrivilege::None) return kIOReturnNotPrivileged;
   unsigned ma;
-  if (OSNumber *n = OSDynamicCast(OSNumber, set)) ma = boundedRequest(n->unsigned64BitValue(), kHardMaxMa);
-  else if (OSBoolean *b = OSDynamicCast(OSBoolean, set)) ma = b->isTrue() ? kOnMa : 0;
+  if (OSNumber *n = OSDynamicCast(OSNumber, set)) ma = boundedRequest(n->unsigned64BitValue(), gMaxMa);
+  else if (OSBoolean *b = OSDynamicCast(OSBoolean, set)) ma = b->isTrue() ? gMaxMa : 0;
   else return kIOReturnBadArgument;
   OSObject *duration = d->getObject(kPropertySeconds);
   OSNumber *seconds = OSDynamicCast(OSNumber, duration);
@@ -538,11 +547,11 @@ IOReturn Sm8750Torch::callPlatformFunction(const OSSymbol *name, bool wait, void
   const bool ready = gReady && gTorch.operational();
   if (ready) {
     if (set)
-      queueLocked(boundedRequest(uintptr_t(p1), kHardMaxMa), boundedRequest(uintptr_t(p2), UINT32_MAX),
+      queueLocked(boundedRequest(uintptr_t(p1), gMaxMa), boundedRequest(uintptr_t(p2), UINT32_MAX),
                   p3 ? static_cast<const char *>(p3) : "a driver");
     else {
       const bool lit = gReq.pending ? gReq.ma != 0 : gTorch.lit();
-      queueLocked(lit ? 0 : kOnMa, 0, p1 ? static_cast<const char *>(p1) : "a driver");
+      queueLocked(lit ? 0 : gMaxMa, 0, p1 ? static_cast<const char *>(p1) : "a driver");
     }
   }
   IOLockUnlock(gLock);

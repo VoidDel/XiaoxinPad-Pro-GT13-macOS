@@ -129,6 +129,8 @@ def check_cpp_tests(out: Path):
         (cxx, 'test_keyboard_clock_and_tp', ['drivers/board/zhiyu/keyboard/tests/test_keyboard_clock_and_tp.cpp'], [f'-I{out}']),
         (cxx, 'zhiyu_camera_host', ['drivers/soc/camera/tests/zhiyu_camera_host.cpp'],
          [f'-I{out}', '-Idrivers/soc/camera', '-Idrivers/common/rpmh', '-Idrivers/common/include']),
+        (cxx, 'torch_host', ['drivers/soc/torch/tests/torch_host.cpp'],
+         ['-Idrivers/soc/torch', '-Idrivers/common/include']),
         (cxx, 'zhiyu_sdhc_host', ['drivers/common/ramblock/tests/zhiyu_sdhc_host.cpp'], []),
         (cxx, 'zhiyu_charge_limit', ['drivers/soc/power/tests/zhiyu_charge_limit.cpp'], []),
         (cxx, 'test_persist_mac', ['drivers/soc/ufs/tests/test_persist_mac.cpp'], []),

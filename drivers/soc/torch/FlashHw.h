@@ -57,8 +57,8 @@ constexpr uint8_t kSts2Thermal = kSts2Otst1 | kSts2Otst2 | kSts2BobThermOverload
 constexpr uint8_t kSts2Current = kSts2BclIbat | kSts2BobIlimS1 | kSts2BobIlimS2;
 constexpr uint8_t kSts2Voltage = kSts2VphLow;
 
-// --------------------------------------------------------------------------------------------------------- erhai's wiring
-constexpr uint8_t kSm8750ChannelMask = 0x0f;          // led-sources <1 4> and <2 3>
+// --------------------------------------------------------------------------------------------------------- default wiring
+constexpr uint8_t kSm8750ChannelMask = 0x0f;          // OnePlus default: led-sources <1 4> and <2 3>
 constexpr unsigned kSm8750Channels = 4;
 constexpr unsigned kTorchStepUa = 5000;              // with the IRESOLUTION bit set
 constexpr unsigned kFlashStepUa = 12500;             // with the IRESOLUTION bit clear
@@ -66,23 +66,34 @@ constexpr unsigned kUbuntuTorchMaxMa = 1000;          // led-max-microamp 100000
 constexpr unsigned kFactoryTorchMaxMa = 1000;         // Two LED pairs, each rated 500 mA in torch mode.
 constexpr unsigned kTorchMinMa = kSm8750Channels * kTorchStepUa / 1000;   // 20: one step on each channel
 
+constexpr unsigned channelCount(uint8_t mask)
+{
+  return unsigned((mask >> 0) & 1u) + unsigned((mask >> 1) & 1u) +
+         unsigned((mask >> 2) & 1u) + unsigned((mask >> 3) & 1u);
+}
+
 // The two other channels' bits of a register that holds one bit per channel.
 constexpr uint8_t kPair0Mask = 0x09, kPair1Mask = 0x06;
 constexpr uint8_t kOtherChannelMask = 0x0f & uint8_t(~kSm8750ChannelMask);
 
-// ITARGET for a total lamp current split over erhai's two channels (Linux's rounding: the per-channel current + 1 uA, divided
-// by the step, minus one; at least 0). 50 mA -> 4 (25 mA a channel), 100 mA -> 9 (50 mA).
-constexpr uint8_t itargetForMa(unsigned totalMa)
+// ITARGET for a total lamp current split over `channels` wired channels (Linux's rounding: the per-channel current + 1 uA,
+// divided by the step, minus one; at least 0).
+constexpr uint8_t itargetForMa(unsigned totalMa, unsigned channels = kSm8750Channels)
 {
-  const unsigned perUa = totalMa * 1000 / kSm8750Channels + 1;
+  const unsigned ch = channels ? channels : 1u;
+  const unsigned perUa = totalMa * 1000 / ch + 1;
   return perUa > kTorchStepUa ? uint8_t(perUa / kTorchStepUa - 1) : uint8_t(0);
 }
-// The lamp current an ITARGET gives with both channels on (torch steps).
-constexpr unsigned maForItarget(uint8_t itarget) { return (unsigned(itarget & kItargetMask) + 1) * kTorchStepUa / 1000 * kSm8750Channels; }
-// Linux's clamp for a lamp limit: the per-channel limit in torch steps, minus one (9 for 100 mA).
-constexpr uint8_t clampForMa(unsigned totalMa)
+// The lamp current an ITARGET gives with `channels` wired channels on (torch steps).
+constexpr unsigned maForItarget(uint8_t itarget, unsigned channels = kSm8750Channels)
 {
-  const unsigned steps = totalMa * 1000 / kSm8750Channels / kTorchStepUa;
+  return (unsigned(itarget & kItargetMask) + 1) * kTorchStepUa / 1000 * (channels ? channels : 1u);
+}
+// Linux's clamp for a lamp limit: the per-channel limit in torch steps, minus one.
+constexpr uint8_t clampForMa(unsigned totalMa, unsigned channels = kSm8750Channels)
+{
+  const unsigned ch = channels ? channels : 1u;
+  const unsigned steps = totalMa * 1000 / ch / kTorchStepUa;
   return steps ? uint8_t(steps - 1) : uint8_t(0);
 }
 

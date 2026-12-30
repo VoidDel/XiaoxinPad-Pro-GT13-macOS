@@ -33,9 +33,10 @@
   - `Sm8750Wifi` 修复联想 WCN7860 固件 `WLAN.GNG.1.0-03969.5` 的 `WMI_RSRC_CFG_FLAGS2_RX_PEER_METADATA_VERSION = V1A`（彻底消除关联首个 TX 帧触发 `ExIPC cause=600a` 崩溃），Wi-Fi 7 稳定关联收发；
   - `Sm8750Bluetooth`（`brhbtfw20.mbn` + H4 0 超时）稳定工作；
   - `ErhaiAudio` 4×4 Q14 MFC 混音修复 + 四路 `AW88480` 功放，四扬声器音频输出正常。
-- **前后双摄 + VCM 对焦与 ISP（已实机验证）**：
+- **前后双摄 + VCM 对焦、ISP 与后置闪光灯（已实机验证）**：
   - `Sm8750Camera` 完整接入后置 `OV13B10`（13MP，CCI0 Master 0 `0x36`，`MCLK3 = 19.2 MHz`，TLMM GPIO 11 复位，CSIPHY5 `560 MHz`，`2104×1560` RAW10 30 fps，`GRBG`）+ `DW9807` VCM 对焦马达（`0x0c` 独立双字节写入）与前置 `GC08A8`（8MP，软件 I2C GPIO 117/118 `0x31`，`MCLK4 = 19.2 MHz`，CSIPHY1 `336 MHz`，`3264×2448` RAW10 24 MiB SMMU 双缓冲，`RGGB`）；
-  - `ErhaiCameraIsp` 适配 TB378FC 横屏正向输出（`rear_isp_rotate180=0`、`front_isp_rotate180=0`），禁用一加专属镜头阴影表（`use_erhai_shading=0`），并加入高光裁切去饱和滚降消除白光过曝偏紫，前后摄实时预览与热切换均已实机通过。
+  - `ErhaiCameraIsp` 适配 TB378FC 横屏正向输出（`rear_isp_rotate180=0`、`front_isp_rotate180=0`），禁用一加专属镜头阴影表（`use_erhai_shading=0`），并加入高光裁切去饱和滚降消除白光过曝偏紫，前后摄实时预览与热切换均已实机通过；
+  - `Sm8750Torch` 动态读取 `/chosen/erhai-torch` 板级通道掩码 `0x09`（PM8550 通道 `<1 4>`，APID 617）与 `200 mA` 电流上限，菜单栏 `60 / 100 / 160 / 200 mA` 四档手电筒与 `erhai-torch` 实机点亮/调光正常。
 - **待继续接入 / 待真机复核项**：
   - `ZhiyuSdhc.h`（内置 microSD）与 `PersistMac.h`（内核直读 `persist` MAC）已有单元测试，待接入内核启动路径；
   - `installer.img` 本地传感器配置打包（[ZHIYU-SENSOR-PACK-DESIGN.md](docs/ZHIYU-SENSOR-PACK-DESIGN.md) PR 3）；

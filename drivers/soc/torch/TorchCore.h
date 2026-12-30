@@ -71,7 +71,7 @@ struct Survey {
   // The four-channel decode (meaningful with fourChannel).
   bool moduleEn() const { return reg[kRegModuleEn] & kModuleEnBit; }
   uint8_t chanEn() const { return reg[kRegChanEn] & 0x0f; }
-  bool lit() const { return moduleEn() && (chanEn() & kSm8750ChannelMask); }
+  bool lit(uint8_t mask = kSm8750ChannelMask) const { return moduleEn() && (chanEn() & mask); }
   ChannelView channel(unsigned ch) const
   {
     ChannelView v;
@@ -82,7 +82,7 @@ struct Survey {
     v.on = chanEn() & (1u << ch);
     return v;
   }
-  Faults faults() const { return decodeFaults(reg[kRegStatus1], reg[kRegStatus2], reg[kRegStatus3], kSm8750ChannelMask); }
+  Faults faults(uint8_t mask = kSm8750ChannelMask) const { return decodeFaults(reg[kRegStatus1], reg[kRegStatus2], reg[kRegStatus3], mask); }
 };
 
 inline Survey survey(const Bus &bus, bool stopOnFailure = false)
@@ -185,11 +185,12 @@ constexpr unsigned kOnMa = kHardMaxMa;
 // 0) and the total current allowed when the module reports OTST1 or OTST2 at them.
 constexpr uint8_t kRevisionV0p1 = 0x01, kOtst1MinV0p1 = 3, kOtst1Min = 0, kOtst2Min = 0;
 constexpr unsigned kOtst1CeilingMa = 1000, kOtst2CeilingMa = 500;
-inline unsigned clampMa(unsigned ma, unsigned maxMa)
+inline unsigned clampMa(unsigned ma, unsigned maxMa, unsigned channels = kSm8750Channels, unsigned hardMaxMa = kHardMaxMa)
 {
-  if (maxMa > kHardMaxMa) maxMa = kHardMaxMa;
-  if (maxMa < kTorchMinMa) maxMa = kTorchMinMa;
-  return ma < kTorchMinMa ? kTorchMinMa : ma > maxMa ? maxMa : ma;
+  const unsigned minMa = (channels ? channels : 1u) * kTorchStepUa / 1000u;
+  if (maxMa > hardMaxMa) maxMa = hardMaxMa;
+  if (maxMa < minMa) maxMa = minMa;
+  return ma < minMa ? minMa : ma > maxMa ? maxMa : ma;
 }
 
 // Clamp at the ABI width so oversized arguments cannot wrap to OFF or to the default timeout.
@@ -208,8 +209,17 @@ struct StepResult {
 class Controller {
  public:
   Controller() = default;
-  explicit Controller(const Bus &bus) { setBus(bus); }
-  void setBus(const Bus &bus) { bus_ = bus; }
+  explicit Controller(const Bus &bus, uint8_t channels = kSm8750ChannelMask, unsigned maxMa = kHardMaxMa)
+  {
+    setBus(bus, channels, maxMa);
+  }
+  void setBus(const Bus &bus, uint8_t channels = kSm8750ChannelMask, unsigned maxMa = kHardMaxMa)
+  {
+    bus_ = bus;
+    channels_ = (channels & 0x0fu) ? uint8_t(channels & 0x0fu) : kSm8750ChannelMask;
+    channelCount_ = channelCount(channels_);
+    maxMa_ = (maxMa && maxMa <= kHardMaxMa) ? maxMa : kHardMaxMa;
+  }
 
   // The survey's bytes as the last known values (a masked write whose read fails merges into these, so off() still writes).
   void seed(const Survey &s)
@@ -250,14 +260,15 @@ class Controller {
   }
 
  public:
-  // Torch on at itarget over the channels of mask (one bit a channel, erhai's pair by default), with Linux's torch settings:
-  // software strobe, 5 mA steps, no safety timer, the clamp set for maxMa. Stops at the first failure; the caller runs off().
-  StepResult on(uint8_t itarget, uint8_t clamp, uint8_t mask = kSm8750ChannelMask)
+  // Torch on at itarget over the channels of mask (one bit a channel, board's wired channels by default), with Linux's torch
+  // settings: software strobe, 5 mA steps, no safety timer, the clamp set for maxMa. Stops at the first failure; the caller runs off().
+  StepResult on(uint8_t itarget, uint8_t clamp, uint8_t mask = 0)
   {
+    if (!mask) mask = channels_;
     StepResult r;
     if (!allowChannels(r, mask)) return r;
     if (!channelsAvailable(r, mask)) return r;
-    const uint8_t maxItarget = maxItargetForMask(mask, kTorchStepUa, kHardMaxMa);
+    const uint8_t maxItarget = maxItargetForMask(mask, kTorchStepUa, maxMa_);
     if (clamp > maxItarget) clamp = maxItarget;
     if (itarget > clamp) itarget = clamp;
     bool ok = put(r, kRegChanEn, mask, 0) && put(r, kRegModuleEn, kModuleEnBit, 0);
@@ -293,8 +304,9 @@ class Controller {
   }
 
   // Torch off: channels, module, current to the lowest step. Every step is tried even after a failure.
-  StepResult off(uint8_t mask = kSm8750ChannelMask)
+  StepResult off(uint8_t mask = 0)
   {
+    if (!mask) mask = channels_;
     StepResult r;
     if (!allowChannels(r, mask)) return r;
     putMasked(r, kRegChanEn, mask, 0, true);
@@ -355,13 +367,13 @@ class Controller {
     return true;
   }
 
-  static uint8_t maxItargetForMask(uint8_t mask, unsigned stepUa, unsigned maxMa)
+  uint8_t maxItargetForMask(uint8_t mask, unsigned stepUa, unsigned maxMa) const
   {
-    unsigned channels = 0;
-    for (unsigned ch = 0; ch < kChannels4ch; ++ch) channels += (mask >> ch) & 1u;
-    // Keep the pair's per-channel ceiling even when a single channel is selected.
-    if (channels < kSm8750Channels) channels = kSm8750Channels;
-    return uint8_t(maxMa * 1000 / (channels * stepUa) - 1);
+    unsigned channels = channelCount(mask);
+    // Keep the board's per-channel ceiling even when a subset of channels is selected.
+    if (channels < channelCount_) channels = channelCount_;
+    const unsigned steps = maxMa * 1000 / (channels * stepUa);
+    return steps ? uint8_t(steps - 1) : uint8_t(0);
   }
 
   void remember(uint8_t reg, uint8_t value)
@@ -381,7 +393,9 @@ class Controller {
     return false;
   }
   Bus bus_;
-  static constexpr uint8_t channels_ = kSm8750ChannelMask;
+  uint8_t channels_ = kSm8750ChannelMask;
+  unsigned channelCount_ = kSm8750Channels;
+  unsigned maxMa_ = kHardMaxMa;
   uint8_t cache_[256] = {};
   bool known_[256] = {};
 };
@@ -442,8 +456,17 @@ inline Reason judge(const Controller::Live &l, unsigned &unreadable, uint8_t mas
 class Torch {
  public:
   Torch() = default;
-  explicit Torch(const Bus &bus) { configure(bus); }
-  void configure(const Bus &bus) { ctl_.setBus(bus); }
+  explicit Torch(const Bus &bus, uint8_t channelMask = kSm8750ChannelMask, unsigned maxMa = kHardMaxMa)
+  {
+    configure(bus, channelMask, maxMa);
+  }
+  void configure(const Bus &bus, uint8_t channelMask = kSm8750ChannelMask, unsigned maxMa = kHardMaxMa)
+  {
+    boardMask_ = (channelMask & 0x0fu) ? uint8_t(channelMask & 0x0fu) : kSm8750ChannelMask;
+    boardChannels_ = channelCount(boardMask_);
+    boardMaxMa_ = (maxMa && maxMa <= kHardMaxMa) ? maxMa : kHardMaxMa;
+    ctl_.setBus(bus, boardMask_, boardMaxMa_);
+  }
 
   struct Outcome {
     bool lit = false;           // the torch is on after this
@@ -461,10 +484,10 @@ class Torch {
   {
     ctl_.seed(s);
     revision_ = s.revision;
-    if (!s.moduleEn() && !s.chanEn()) return {};
+    if (!s.moduleEn() && !(s.chanEn() & boardMask_)) return {};
     if (operational()) return turnOff(nowMs, Reason::bootFoundOn);
     // Startup may finish surveying while the power callback has control blocked.
-    mask_ = kSm8750ChannelMask;
+    mask_ = boardMask_;
     lastReason_ = Reason::bootFoundOn;
     return {};
   }
@@ -474,6 +497,7 @@ class Torch {
   {
     if (!ma) return turnOff(nowMs, offReason);
     Outcome o;
+    o.ceilingMa = boardMaxMa_;
     Reason refused = Reason::none;
     if (powerBlock_ != Reason::none) refused = powerBlock_;
     else if (needsOff()) {
@@ -493,9 +517,9 @@ class Torch {
       o.reason = Reason::writeFailed;
       return o;
     }
-    const uint8_t itarget = itargetForMa(clampMa(ma, o.ceilingMa));
-    mask_ = kSm8750ChannelMask;
-    o.steps = ctl_.on(itarget, clampForMa(kHardMaxMa));
+    const uint8_t itarget = itargetForMa(clampMa(ma, o.ceilingMa, boardChannels_, boardMaxMa_), boardChannels_);
+    mask_ = boardMask_;
+    o.steps = ctl_.on(itarget, clampForMa(boardMaxMa_, boardChannels_), boardMask_);
     o.steps.writes += derate.writes;
     o.steps.readbacks += derate.readbacks;
     unsigned unreadable = 0;
@@ -503,7 +527,7 @@ class Torch {
     if (o.steps.ok) {
       o.live = ctl_.live();
       o.sampled = true;
-      bad = judge(o.live, unreadable);
+      bad = judge(o.live, unreadable, boardMask_);
       if (bad == Reason::none && !o.live.ok) bad = Reason::statusUnreadable;
     }
     if (bad != Reason::none) {
@@ -513,7 +537,7 @@ class Torch {
       return o;
     }
     lit_ = true;
-    ma_ = maForItarget(itarget);
+    ma_ = maForItarget(itarget, boardChannels_);
     itarget_ = itarget;
     unreadable_ = 0;
     deadlineMs_ = seconds ? nowMs + uint64_t(seconds) * 1000 : UINT64_MAX;
@@ -549,7 +573,7 @@ class Torch {
   Outcome turnOff(uint64_t, Reason why)
   {
     Outcome o;
-    if (!mask_) mask_ = kSm8750ChannelMask;
+    if (!mask_) mask_ = boardMask_;
     o.steps = ctl_.off(mask_);
     if (!o.steps.ok) {
       const StepResult first = o.steps;
@@ -586,9 +610,10 @@ class Torch {
   {
     if (lit_ && deadlineMs_ != UINT64_MAX) {
       const uint64_t left = deadlineMs_ > nowMs ? (deadlineMs_ - nowMs + 999) / 1000 : 0;
-      snprintf(out, size, "on %u mA (4 x %u mA, itarget %u), off in %llu s", ma_, ma_ / 4, itarget_, (unsigned long long)left);
+      snprintf(out, size, "on %u mA (%u x %u mA, itarget %u), off in %llu s", ma_, boardChannels_, ma_ / boardChannels_, itarget_,
+               (unsigned long long)left);
     } else if (lit_) {
-      snprintf(out, size, "on %u mA (4 x %u mA, itarget %u)", ma_, ma_ / 4, itarget_);
+      snprintf(out, size, "on %u mA (%u x %u mA, itarget %u)", ma_, boardChannels_, ma_ / boardChannels_, itarget_);
     } else if (needsOff()) {
       snprintf(out, size, "off unconfirmed (%s)", reasonName(lastReason_));
     } else if (lastReason_ == Reason::none) {
@@ -603,6 +628,9 @@ class Torch {
   bool lit_ = false;
   unsigned ma_ = 0, unreadable_ = 0;
   uint8_t itarget_ = 0, mask_ = 0, revision_ = 0;
+  uint8_t boardMask_ = kSm8750ChannelMask;
+  unsigned boardChannels_ = kSm8750Channels;
+  unsigned boardMaxMa_ = kHardMaxMa;
   uint64_t deadlineMs_ = 0;
   Reason lastReason_ = Reason::none, powerBlock_ = Reason::none;
 };
