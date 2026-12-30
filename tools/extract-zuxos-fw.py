@@ -12,7 +12,7 @@ Outputs under --output (default: firmware/vendor/zhiyu):
   - WCN7860/{amss20.bin,phy_ucode20.elf,aux_ucode20.elf,regdb.bin,qdss_trace_config_v2.cfg,bdwlan.elf}
   - audio/aw882xx_acf.bin
   - novatek/novatek_ts_fw.bin     (from /firmware/novatek_ts_fw.bin)
-  - sensors/sm8750-sensors.pack (SSCPACK1 built from /etc/sensors/{sns_reg_config,config/**} + SM8750P QRD soc0)
+  - sensors/{sns_reg_config,config/**} (extracted from /etc/sensors for make-erhai-sensor-pack.py)
 
 No root privileges, loop mounts, or external repositories required.
 """
@@ -49,15 +49,6 @@ VENDOR_MAP = {
     "Sm8750Video/vpu35_4v.mbn": "/firmware/vpu35_4v.mbn",
     "audio/aw882xx_acf.bin": "/firmware/aw882xx_acf.bin",
     "novatek/novatek_ts_fw.bin": "/firmware/novatek_ts_fw.bin",
-}
-
-SOC0_QRD = {
-    "hw_platform": b"QRD\n",
-    "platform_subtype": b"Unknown\n",
-    "platform_subtype_id": b"0\n",
-    "platform_version": b"131072\n",
-    "soc_id": b"639\n",
-    "revision": b"2.0\n",
 }
 
 
@@ -201,64 +192,48 @@ def debugfs_dump(image: Path, remote_path: str, dest: Path) -> None:
         raise RuntimeError(f"debugfs failed for {remote_path} in {image}: {res.stderr.strip()}")
 
 
-def build_sscpack1(vendor_img: Path, out_pack: Path) -> tuple[int, int]:
-    """Build SSCPACK1 directly from super_7.img:/etc/sensors/{sns_reg_config,config/**} + SM8750P QRD soc0."""
-    with tempfile.TemporaryDirectory() as td:
+def extract_sensors(vendor_img: Path, out_sensors: Path) -> int:
+    """Extract raw /etc/sensors/{sns_reg_config,config/**} from super_7.img into out_sensors."""
+    with tempfile.TemporaryDirectory(dir=out_sensors.parent) as td:
         tmp = Path(td)
-        reg_file = tmp / "sns_reg_config"
-        debugfs_dump(vendor_img, "/etc/sensors/sns_reg_config", reg_file)
-        cfg_root = tmp / "cfg"
-        cfg_root.mkdir()
+        staged = tmp / "sensors"
+        staged.mkdir()
+        debugfs_dump(vendor_img, "/etc/sensors/sns_reg_config", staged / "sns_reg_config")
         res = subprocess.run(
-            ["debugfs", "-R", f"rdump /etc/sensors/config {cfg_root}", str(vendor_img)],
+            ["debugfs", "-R", f"rdump /etc/sensors/config {staged}", str(vendor_img)],
             capture_output=True,
             text=True,
         )
         if res.returncode != 0:
             raise RuntimeError(f"debugfs rdump /etc/sensors/config failed: {res.stderr.strip()}")
-        src_cfg = cfg_root / "config"
-        if not src_cfg.is_dir():
+        cfg_dir = staged / "config"
+        if not cfg_dir.is_dir():
             raise RuntimeError("debugfs rdump did not create config/ directory")
 
-        files: dict[str, bytes] = {"/vendor/etc/sensors/sns_reg_config": reg_file.read_bytes()}
-        for path in sorted(src_cfg.rglob("*")):
+        count = 1  # sns_reg_config
+        for path in sorted(cfg_dir.rglob("*")):
+            if path.is_symlink():
+                raise RuntimeError(f"Unexpected symlink in sensor config: {path.relative_to(staged)}")
             if path.is_file():
-                rel = path.relative_to(src_cfg).as_posix()
-                files["/vendor/etc/sensors/config/" + rel] = path.read_bytes()
-        for k, v in SOC0_QRD.items():
-            files["/sys/devices/soc0/" + k] = v
+                count += 1
+        json_lst = cfg_dir / "json.lst"
+        if json_lst.is_symlink() or not json_lst.is_file() or json_lst.stat().st_size == 0:
+            raise RuntimeError("Missing required /etc/sensors/config/json.lst in vendor image")
 
-    directories = {"/"}
-    for p in files:
-        parent = PurePosixPath(p).parent
-        while str(parent) != "/":
-            directories.add(str(parent))
-            parent = parent.parent
-    names = sorted(directories | set(files), key=lambda s: s.encode())
-    area, offsets = bytearray(), {}
-    for name in names:
-        offsets[name] = len(area)
-        area += name.encode() + b"\0"
-    at = 32 + 24 * len(names) + len(area)
-    table, data = bytearray(), []
-    for name in names:
-        if name in directories:
-            table += struct.pack("<QQII", 0, 0, offsets[name], 1)
-        else:
-            body = files[name]
-            table += struct.pack("<QQII", at, len(body), offsets[name], 0)
-            data.append(body)
-            at += len(body)
-    head = bytes(table) + bytes(area)
-    header = b"SSCPACK1" + struct.pack("<IIQII", len(names), len(area), at, sum(head) & 0xFFFFFFFF, 0)
-    blob = header + head + b"".join(data)
-    out_pack.parent.mkdir(parents=True, exist_ok=True)
-    out_pack.write_bytes(blob)
-    return len(files), len(blob)
+        if out_sensors.exists() or out_sensors.is_symlink():
+            if out_sensors.is_dir() and not out_sensors.is_symlink():
+                shutil.rmtree(out_sensors)
+            else:
+                out_sensors.unlink()
+        shutil.move(str(staged), str(out_sensors))
+    return count
 
 
 def pack_addon(fw_root: Path, out_path: Path, level: int = 6) -> None:
-    files = sorted(p for p in fw_root.rglob("*") if p.is_file())
+    files = sorted(
+        p for p in fw_root.rglob("*")
+        if p.is_file() and not p.relative_to(fw_root).as_posix().startswith("sensors/")
+    )
     entries = bytearray()
     total_raw = 0
     for path in files:
@@ -349,11 +324,10 @@ def extract(
                     status = "DIFF"
             print(f"  [{status:4s}] {rel:34s} {len(data):8d} B  {sha[:12]}  <- super_7.img:{vpath}")
 
-        # 3. Build sensors/sm8750-sensors.pack from super_7.img:/etc/sensors
-        pack_dest = out_dir / "sensors/sm8750-sensors.pack"
-        cnt, size = build_sscpack1(vendor_img, pack_dest)
-        sha = hashlib.file_digest(pack_dest.open("rb"), "sha256").hexdigest()
-        print(f"  [OK  ] {'sensors/sm8750-sensors.pack':34s} {size:8d} B  {sha[:12]}  <- super_7.img:/etc/sensors ({cnt} files)")
+        # 3. Extract raw sensor config tree for make-erhai-sensor-pack.py
+        sensors_dest = out_dir / "sensors"
+        cnt = extract_sensors(vendor_img, sensors_dest)
+        print(f"  [OK  ] {'sensors/{sns_reg_config,config/**}':34s} {cnt:8d} f  {'raw-tree':12s}  <- super_7.img:/etc/sensors")
 
     return warnings
 

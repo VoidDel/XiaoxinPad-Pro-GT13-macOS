@@ -25,7 +25,8 @@ import runpy
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+import tomllib
+from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 PKG = HERE.parent
@@ -51,27 +52,31 @@ def run(exe, *args):
         sys.exit(f'FAIL: {exe.name}')
 
 
-def sample_pack():
+def sample_pack(*, include_json_lst=True):
     """A pack as the installer's generator writes it, with made-up contents."""
-    return runpy.run_path(str(PKG.parent / 'make-erhai-sensor-pack.py'))['pack']({
-        '/vendor/etc/sensors/sns_reg_config': b'version=1\n',
-        '/odm/etc/sensor/config/json_list': b'b.json\n',
+    files = {
+        '/vendor/etc/sensors/sns_reg_config': b'version=1\nfile=input=json.lst\n',
         '/mnt/vendor/persist/sensors/registry/registry/group_a': b'made-up group a',
-        '/sys/devices/soc0/soc_id': b'618\n',
-    })
+        '/sys/devices/soc0/soc_id': b'639\n',
+    }
+    if include_json_lst:
+        files['/vendor/etc/sensors/config/json.lst'] = b'a.json\n'
+    return runpy.run_path(str(PKG.parent / 'make-erhai-sensor-pack.py'))['pack'](files)
 
 
-def esp_image(out, data):
+def esp_image(out, data, nolist=None):
     """A FAT32 volume as build-esp.py formats the ESP (4096-byte sectors, one per cluster), the pack at SensorsLoad.h's SL_PATH,
-    a damaged copy, a short file and one too big."""
+    a damaged copy, a short file, a file missing json.lst, and one too big."""
     image = out / 'esp.img'
     mtools = lambda *a: subprocess.run(list(a), check=True, capture_output=True)
     mtools('mformat', '-C', '-F', '-S', '5', '-M', '4096', '-T', '70000', '-h', '1', '-s', '1', '-c', '1', '-i', str(image), '::')
     mtools('mmd', '-i', str(image), '::/EFI', '::/EFI/DARWIN')
+    pack_name = PurePosixPath(tomllib.loads((REPO / 'boards/zhiyu/board.toml').read_text())['sensors']['esp_path']).name
     bad = bytearray(data)
     bad[40] ^= 0xff                                   # inside the table: the sum no longer holds
-    files = {'erhai-sensors.pack': data, 'bad-sensors.pack': bytes(bad), 'short-sensors.pack': data[:16],
-             'big-sensors.pack': data[:32] + bytes(5 << 20)}
+    files = {pack_name: data, 'bad-sensors.pack': bytes(bad), 'short-sensors.pack': data[:16],
+             'big-sensors.pack': data[:32] + bytes(5 << 20),
+             'nolist-sensors.pack': sample_pack(include_json_lst=False) if nolist is None else nolist}
     for name, body in files.items():
         (out / name).write_bytes(body)
         mtools('mcopy', '-i', str(image), str(out / name), f'::/EFI/DARWIN/{name}')

@@ -20,8 +20,8 @@ enum {SL_OK = 0, SL_NOT_FAT = 1, SL_NOT_FOUND = 2, SL_TOO_BIG = 3, SL_READ = 4, 
 int sl_load(FatVolume *v, const char *path, uint8_t *buf, uint32_t cap, uint32_t *size, SspPack *pack);
 const char *sl_error_name(int error);
 
-/* What the pack holds of what the sensor PD reads (bit set: present): the registry configuration, the ODM list, the persist registry,
- * the soc0 identity. Paths only: nothing of the contents is looked at. */
+/* What the pack holds of what the sensor PD reads (bit set: present): the registry configuration, the configuration list (json.lst),
+ * the persist registry, the soc0 identity. Paths only: nothing of the contents is looked at. */
 enum {SL_HAS_REG_CONFIG = 1, SL_HAS_JSON_LIST = 2, SL_HAS_REGISTRY = 4, SL_HAS_SOC0 = 8};
 uint32_t sl_contents(const SspPack *pack);
 

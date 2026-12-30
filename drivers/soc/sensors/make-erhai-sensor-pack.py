@@ -90,10 +90,9 @@ def main():
     if output.parent.resolve().is_relative_to(Path(__file__).resolve().parents[3]):
         fail("Choose a private output outside the project checkout")
     rom = args.rom_config
-    files = {"/vendor/etc/sensors/sns_reg_config": regular(rom / "sns_reg.conf")}
+    files = {"/vendor/etc/sensors/sns_reg_config": regular(rom / "sns_reg_config")}
     add_tree(files, rom / "config", "/vendor/etc/sensors/config")
-    add_tree(files, rom / "odm-config", "/odm/etc/sensor/config")
-    if any(p not in files for p in ("/vendor/etc/sensors/config/json.lst", "/odm/etc/sensor/config/json_list")):
+    if "/vendor/etc/sensors/config/json.lst" not in files:
         fail("Missing sensor configuration list")
     registry = args.persist / "registry"
     if registry.is_symlink():

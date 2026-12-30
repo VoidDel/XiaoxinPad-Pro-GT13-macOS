@@ -17,5 +17,5 @@ Expected files (manifest in `boards/zhiyu/vendor-firmware.toml` and `pins/vendor
 - `WCN7860/{amss20.bin,phy_ucode20.elf,aux_ucode20.elf,bdwlan.elf,regdb.bin,qdss_trace_config_v2.cfg}`
 - `novatek/novatek_ts_fw.bin`
 - `audio/aw882xx_acf.bin`
-- `sensors/sm8750-sensors.pack`
+- `sensors/{sns_reg_config,config/**}` (extracted from `super_7.img:/etc/sensors` for `drivers/soc/sensors/make-erhai-sensor-pack.py`)
 - `SecParti.cfg` (extracted from stock `uefi` / `xbl` if building board UEFI from source)
