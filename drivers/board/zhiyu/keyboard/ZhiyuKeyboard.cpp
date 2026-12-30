@@ -24,6 +24,7 @@
 
 extern "C" void sm8750_cpu_input_boost(void);
 extern "C" void sm8750_gpu_input_boost(void);
+extern "C" void sm8750_display_input(void);
 
 // Class name matches tools/build-support/collection.py's Erhai cover multitouch
 // rule (IOParentMatch = {IOProviderClass: ErhaiCoverHID}, VID 0x05ac, PID 613, USB).
@@ -299,6 +300,7 @@ void ZhiyuKeyboard::handlePlainPacket(const uint8_t *pkt, size_t len)
             if (kbdHid_) kbdHid_->pushReport(macRep, sizeof(macRep));
             sm8750_cpu_input_boost();
             sm8750_gpu_input_boost();
+            sm8750_display_input();
         }
         break;
     }
@@ -322,6 +324,7 @@ void ZhiyuKeyboard::handlePlainPacket(const uint8_t *pkt, size_t len)
             publishTouchpad(tp);
             sm8750_cpu_input_boost();
             sm8750_gpu_input_boost();
+            sm8750_display_input();
         }
         break;
     }

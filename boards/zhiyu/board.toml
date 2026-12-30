@@ -65,6 +65,12 @@ product-soc-name = "Snapdragon 8 Elite"
 fdr-product-type = "Mac17,11"
 sub-product-type = "Mac17,11"
 
+[adt.product.audio.u32]
+# For MobileGestalt: optional "Hey Siri" in Settings and macOS dual-mic/speaker acoustic tuning (AID44).
+supports-always-listening = 1
+supports-barge-in = 1
+acoustic-id = 44
+
 [usb.repeater]
 # SM8750 eUSB2 repeater tuning (amplitude, disconnect threshold, squelch, pre-emphasis).
 tuning = [[0x51, 0x0b], [0x53, 0x07], [0x54, 0x04], [0x57, 0x03]]
@@ -76,7 +82,6 @@ sbu_i2c_pins = [44, 45]
 # PMIC orientation output, high for reverse (verified against TB378FC stock DTBO & Linux DTS).
 orientation_gpio = 61
 trace_sdam_offset = 0x72
-pon_log_ppids = [0x074, 0x075]
 
 [display.panel]
 model = "CSOT NT36526"
@@ -303,6 +308,8 @@ cmd_db = 0x81c60000
 cmd_db_size = 0x20000
 soccp_base = 0x9ec00000
 soccp_size = 0x180000
+# PMIC SDAM2 ([boot.stage0] sdam_ppid): names the SoCCP image while it starts (between USB trace 0x72..0x74 and alarm_log 0x76).
+soccp_sdam_offset = 0x75
 
 [audio]
 # Quad Awinic AW88480 SmartPAs on GPIO-I2C / QUP1 SE5 (0xa94000, GPIO 52/53), 4-slot TDM0 (GPIO 121..124).
@@ -503,6 +510,8 @@ pon_vol_up_bit = 0x00
 gpio_ppid = 0x18d
 gpio_vol_up_bit = 0x01
 gpio_vol_down_bit = 0x00
+# Power + VolDown (PON RESIN, HidReports.h kKeyVolumeDown = 0x04) triggers screenshot chord.
+near_volume_bit = 0x04
 
 [touch]
 # Novatek NT36526E-THP SPI touchscreen + AP501U 4096-level active stylus (QUP1 SE4, GPIO 48..51, IRQ 162).

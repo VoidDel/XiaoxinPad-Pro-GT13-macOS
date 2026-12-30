@@ -248,7 +248,9 @@ def job(tools, name, script, disks, log, memory_mib=4096, cpus=4, timeout=7200, 
     work = tools.work.parent
     image = initramfs(tools, script, work / f'{name}.initramfs', binaries)
     try:
-        command = ['qemu-system-x86_64', '-enable-kvm', '-cpu', 'host', '-m', str(memory_mib), '-smp', str(cpus),
+        accel = (['-enable-kvm', '-cpu', 'host'] if os.access('/dev/kvm', os.R_OK | os.W_OK)
+                 else ['-accel', 'tcg,thread=multi', '-cpu', 'max'])
+        command = ['qemu-system-x86_64', *accel, '-m', str(memory_mib), '-smp', str(cpus),
                    '-kernel', tools.kernel(), '-initrd', image, '-append', 'console=ttyS0 panic=-1 loglevel=3',
                    '-nographic', '-no-reboot', '-nodefaults', '-serial', 'stdio']
         for index, (path, writable) in enumerate(disks):
