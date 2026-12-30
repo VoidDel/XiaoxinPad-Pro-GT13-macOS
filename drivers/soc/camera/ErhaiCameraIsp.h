@@ -181,19 +181,34 @@ typedef struct {
 _Static_assert(kSm8750CameraRear == 1 && kSm8750CameraFront == 2, "sensor table index order");
 #endif
 
-// Per-sensor parameters outside Sm8750CameraLiveFrame. Both camera@36 (SC1300CS rear) and
-// camera@10 (SC820CS front) specify rotation = <180> in sm8750-erhai.dts with native unflipped
-// readout in SmartSens.h.
+// Per-sensor parameters outside Sm8750CameraLiveFrame. Boards whose sensors are mounted upright
+// in landscape orientation (e.g. Lenovo TB378FC OV13B10 + GC08A8) set ERHAI_ISP_*_ROTATE180=0.
+#ifndef ERHAI_ISP_REAR_ROTATE180
+#define ERHAI_ISP_REAR_ROTATE180 1
+#endif
+#ifndef ERHAI_ISP_FRONT_ROTATE180
+#define ERHAI_ISP_FRONT_ROTATE180 1
+#endif
+#ifndef ERHAI_ISP_USE_ERHAI_SHADING
+#define ERHAI_ISP_USE_ERHAI_SHADING 1
+#endif
 static inline const ErhaiIspSensorParams *erhaiIspSensorParams(uint32_t sensor)
 {
   // SmartSens.h: a frame of 1/30 s is 3200 lines (rear) or 2500 (front), and the rear's binned readout is 2104 columns wide
   // where half of the full-size mode is 2080.
   static const ErhaiIspSensorParams kParams[3] = {
       {0, {0, 0, 0, 0, 0, 0, 0, 0, 0}, {NULL, NULL, NULL, 0u, 0.0f, 0.0f}},
-      {1, ERHAI_ISP_DEFAULT_CCM, /* kSm8750CameraRear (1) */
+#if ERHAI_ISP_USE_ERHAI_SHADING
+      {ERHAI_ISP_REAR_ROTATE180, ERHAI_ISP_DEFAULT_CCM, /* kSm8750CameraRear (1) */
        {kErhaiShadingRear, NULL, kErhaiShadingRearLux, 8u, 1e9f / 30.0f / 3200.0f, 12.0f / 2104.0f}},
-      {1, ERHAI_ISP_DEFAULT_CCM, /* kSm8750CameraFront (2) */
+      {ERHAI_ISP_FRONT_ROTATE180, ERHAI_ISP_DEFAULT_CCM, /* kSm8750CameraFront (2) */
        {kErhaiShadingFront, kErhaiShadingFrontWarm, kErhaiShadingFrontLux, 4u, 1e9f / 30.0f / 2500.0f, 0.0f}},
+#else
+      {ERHAI_ISP_REAR_ROTATE180, ERHAI_ISP_DEFAULT_CCM, /* kSm8750CameraRear (1) */
+       {NULL, NULL, NULL, 0u, 1e9f / 30.0f / 3196.0f, 0.0f}},
+      {ERHAI_ISP_FRONT_ROTATE180, ERHAI_ISP_DEFAULT_CCM, /* kSm8750CameraFront (2) */
+       {NULL, NULL, NULL, 0u, 1e9f / 30.0f / 2548.0f, 0.0f}},
+#endif
   };
   if (sensor != kSm8750CameraRear && sensor != kSm8750CameraFront) return NULL;
   return &kParams[sensor];
@@ -337,6 +352,7 @@ static inline int erhaiIspShadingPrepare(const ErhaiIspShadingTable *t, int rota
                                          float sensorGain, uint32_t exposure, const ErhaiIspAwbState *awb,
                                          ErhaiIspShading *s)
 {
+  if (!t || !t->gains || !t->lux || !t->luxCount) return 0;
   const float strength =
       erhaiIspShadingStrength(t, awb->initialized ? sensorGain * awb->missing : sensorGain, exposure);
   if (!(strength > 0.0f)) return 0;
@@ -673,10 +689,12 @@ static inline void erhaiIspSampleRgb(const uint16_t *lin, uint32_t srcW, uint32_
   *outB = erhaiIspClampU32(bv, 0u, 1023u);
 }
 
-// Apply AWB scaling, highlight pre-clamp (prevents magenta clipping under high R/B gains),
-// row-normalized 3x3 linear CCM, and tone/OETF LUT lookup.
+// Apply AWB scaling, highlight clip desaturation (prevents magenta/purple highlights when G hits
+// sensor saturation while AWB-amplified R/B continue rising), row-normalized 3x3 linear CCM,
+// and tone/OETF LUT lookup.
 static inline void erhaiIspShadePixelCcm(uint32_t lr, uint32_t lg, uint32_t lb,
                                          uint32_t mulR, uint32_t mulG, uint32_t mulB,
+                                         int32_t whiteCap,
                                          const ErhaiIspCcm *ccm, const uint8_t *lut,
                                          uint8_t *r8, uint8_t *g8, uint8_t *b8)
 {
@@ -686,6 +704,18 @@ static inline void erhaiIspShadePixelCcm(uint32_t lr, uint32_t lg, uint32_t lb,
   if (ar > 4095) ar = 4095;
   if (ag > 4095) ag = 4095;
   if (ab > 4095) ab = 4095;
+
+  if (whiteCap > 16) {
+    const int32_t soft = (whiteCap * 7) >> 3;
+    if (ag > soft) {
+      const int32_t peak = (ar > ag ? (ar > ab ? ar : ab) : (ag > ab ? ag : ab));
+      const int32_t span = whiteCap - soft;
+      const int32_t t = (span > 0 && ag < whiteCap) ? (((ag - soft) << 8) / span) : 256;
+      ar += ((peak - ar) * t) >> 8;
+      ag += ((peak - ag) * t) >> 8;
+      ab += ((peak - ab) * t) >> 8;
+    }
+  }
 
   const int32_t cr = erhaiIspClampI32((ccm->rr * ar + ccm->rg * ag + ccm->rb * ab + 128) >> 8, 0, 4095);
   const int32_t cg = erhaiIspClampI32((ccm->gr * ar + ccm->gg * ag + ccm->gb * ab + 128) >> 8, 0, 4095);
@@ -701,7 +731,8 @@ static inline void erhaiIspShadePixel(uint32_t lr, uint32_t lg, uint32_t lb,
                                       uint8_t *r8, uint8_t *g8, uint8_t *b8)
 {
   const ErhaiIspCcm ccm = erhaiIspBuildCcm(0u);
-  erhaiIspShadePixelCcm(lr, lg, lb, mulR, mulG, mulB, &ccm, lut, r8, g8, b8);
+  const int32_t whiteCap = erhaiIspClampI32((int32_t)(((uint64_t)959u * mulG) >> 10), 1, 4095);
+  erhaiIspShadePixelCcm(lr, lg, lb, mulR, mulG, mulB, whiteCap, &ccm, lut, r8, g8, b8);
 }
 
 typedef struct {
@@ -723,6 +754,7 @@ typedef struct {
   uint32_t mulR; // Q10 -> maps linear [0..full*headroom] to LUT [0..4095]
   uint32_t mulG;
   uint32_t mulB;
+  int32_t whiteCap; // G saturation ceiling after mulG; highlights above this roll smoothly to neutral white
   ErhaiIspCcm ccm;
   uint32_t strips;
   int is420v;
@@ -738,6 +770,7 @@ static inline void erhaiIspRenderBlocks(const ErhaiIspRenderJob *job, uint32_t b
   const uint32_t maxSy = job->srcH - 1u - minS;
   const uint8_t *lut = job->lut;
   const uint32_t mulR = job->mulR, mulG = job->mulG, mulB = job->mulB;
+  const int32_t whiteCap = job->whiteCap;
   const ErhaiIspCcm ccm = job->ccm;
   const int useBilinear = job->useBilinear;
   const uint64_t stepX = ((uint64_t)job->cropW << 20) / dstW;
@@ -783,7 +816,7 @@ static inline void erhaiIspRenderBlocks(const ErhaiIspRenderJob *job, uint32_t b
             erhaiIspSampleRgbBilinear(job->lin, job->srcW, sxs[k], sys[k], job->effBayer, &lr, &lg, &lb);
           else
             erhaiIspSampleRgb(job->lin, job->srcW, sxs[k], sys[k], job->effBayer, &lr, &lg, &lb);
-          erhaiIspShadePixelCcm(lr, lg, lb, mulR, mulG, mulB, &ccm, lut, &r8, &g8, &b8);
+          erhaiIspShadePixelCcm(lr, lg, lb, mulR, mulG, mulB, whiteCap, &ccm, lut, &r8, &g8, &b8);
           rSum += r8;
           gSum += g8;
           bSum += b8;
@@ -829,7 +862,7 @@ static inline void erhaiIspRenderBlocks(const ErhaiIspRenderJob *job, uint32_t b
             erhaiIspSampleRgbBilinear(job->lin, job->srcW, sxs[k], sys[k], job->effBayer, &lr, &lg, &lb);
           else
             erhaiIspSampleRgb(job->lin, job->srcW, sxs[k], sys[k], job->effBayer, &lr, &lg, &lb);
-          erhaiIspShadePixelCcm(lr, lg, lb, mulR, mulG, mulB, &ccm, lut, &r8, &g8, &b8);
+          erhaiIspShadePixelCcm(lr, lg, lb, mulR, mulG, mulB, whiteCap, &ccm, lut, &r8, &g8, &b8);
           dsts[k][0] = b8;
           dsts[k][1] = g8;
           dsts[k][2] = r8;
@@ -1150,6 +1183,7 @@ static inline int erhaiIspRenderCore(const uint8_t *raw, size_t rawBytes,
   const uint32_t mulR = erhaiIspClampU32((int32_t)lrintf(awb->gainR * awb->digital * scale), 1u, 1u << 20);
   const uint32_t mulG = erhaiIspClampU32((int32_t)lrintf(awb->digital * scale), 1u, 1u << 20);
   const uint32_t mulB = erhaiIspClampU32((int32_t)lrintf(awb->gainB * awb->digital * scale), 1u, 1u << 20);
+  const int32_t whiteCap = erhaiIspClampI32((int32_t)(((uint64_t)(1023u - black) * mulG) >> 10), 1, 4095);
 
   uint8_t *rPlane0 = runDenoise ? dn->tmpY : plane0;
   uint8_t *rPlane1 = runDenoise ? dn->tmpUV : plane1;
@@ -1160,7 +1194,7 @@ static inline int erhaiIspRenderCore(const uint8_t *raw, size_t rawBytes,
       lin,    erhaiIspToneLut4096(), rPlane0, rPlane1, rStride0, rStride1,
       srcW,   srcH,                  cropX,   cropY,   cropW,    cropH,
       dstW,   dstH,                  effBayer,
-      mulR,   mulG,                  mulB,    erhaiIspAdaptCcm(baseCcm, noiseLevel),
+      mulR,   mulG,                  mulB,    whiteCap, erhaiIspAdaptCcm(baseCcm, noiseLevel),
       strips, is420v,                noiseLevel >= 96u ? 1 : 0,
   };
 #ifdef __APPLE__

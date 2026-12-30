@@ -275,25 +275,10 @@ constexpr bool frameLayout(uint32_t width, uint32_t height, FrameLayout &layout)
   return true;
 }
 
-constexpr bool largestModeFillsArena()
-{
-  bool filled = false;
-  for (const CameraTableMode &m : kCameraTableModes) {
-    FrameLayout f;
-    if (!frameLayout(m.width, m.height, f)) return false;
-    filled = filled || f.arena == kMaxCameraArenaBytes;
-  }
-  return filled;
-}
-static_assert(largestModeFillsArena(), "kMaxCameraArenaBytes is not the largest camera mode's arena");
-
-// Two live targets in one window, each a frame and a guard: A at 0, its guard up to `second` (4 KiB aligned), B at `second`, its
-// guard up to `arena` (2 MiB aligned). The same 256 KiB guard minimum as frameLayout; a pair takes no more than the largest frame,
-// so a full readout has one target.
 struct PairLayout {
   uint32_t payload = 0, second = 0, arena = 0;
 };
-inline bool pairLayout(uint32_t width, uint32_t height, PairLayout &p)
+constexpr bool pairLayout(uint32_t width, uint32_t height, PairLayout &p)
 {
   p = {};
   FrameLayout f;
@@ -305,6 +290,22 @@ inline bool pairLayout(uint32_t width, uint32_t height, PairLayout &p)
   p = {f.payload, uint32_t(second), uint32_t(arena)};
   return true;
 }
+
+constexpr bool largestModeFillsArena()
+{
+  bool filled = false;
+  for (const CameraTableMode &m : kCameraTableModes) {
+    FrameLayout f;
+    if (!frameLayout(m.width, m.height, f)) return false;
+    filled = filled || f.arena == kMaxCameraArenaBytes;
+  }
+  if (ERHAI_CAMERA_FRONT_IS_GC08A8) {
+    PairLayout p;
+    return pairLayout(3264u, 2448u, p) && p.arena <= kMaxCameraArenaBytes;
+  }
+  return filled;
+}
+static_assert(largestModeFillsArena(), "kMaxCameraArenaBytes is not sized for the board's camera modes");
 
 // One frame's statistics: RAW10 MIPI-packed (4 pixels in 5 bytes: the 8 high bits of each, then a byte of their 2 low bits, pixel 0
 // in bits 1:0); the line stride is the packed line rounded up to 16 bytes when the written extent says so (frame mode's padding is
@@ -505,7 +506,9 @@ class Stream {
       r_.cleanOff = true;
       return r_;
     }
-    mode_ = tableMode(rear_ ? "sc1300cs" : "sc820cs", r_.width, r_.height);
+    const char *sensorKey = rear_ ? (ERHAI_CAMERA_REAR_IS_OV13B10 ? "ov13b10" : "sc1300cs")
+                                  : (ERHAI_CAMERA_FRONT_IS_GC08A8 ? "gc08a8" : "sc820cs");
+    mode_ = tableMode(sensorKey, r_.width, r_.height);
     if (!mode_) {
       fail(kStepL3Sensor2, StreamFailure::table, "the mode's parameters are missing");
       r_.cleanOff = true;
@@ -623,7 +626,7 @@ class Stream {
     const unsigned sensor = rear_ ? 1 : 2;
     switch (step) {
     case kStepL3Sensor:
-      ops.note("checkpoint step=%d sensor=%u id=%04x mclk-hz=%u", step, sensor, s.result().id, s.result().mclkHz);
+      ops.note("checkpoint step=%d sensor=%u id=%06x mclk-hz=%u", step, sensor, s.result().id, s.result().mclkHz);
       break;
     case kStepL3Bus:
     case kStepL3Axi:
@@ -1186,7 +1189,7 @@ class Stream {
             if (frameUs64 >= 15000 && frameUs64 <= 60000) {
               const uint32_t frameUs = uint32_t(frameUs64);
               liveBand = aeBandLines(vts, frameUs, opt.antiBandingHz);
-              if (rear_ && (liveBand & 1u)) liveBand = (liveBand + 1u) & ~1u;
+              if (rear_ && !ERHAI_CAMERA_REAR_IS_OV13B10 && (liveBand & 1u)) liveBand = (liveBand + 1u) & ~1u;
               bandStage = wantStage;
               ops.note("abi2 live anti-banding stage=%u %uHz span=%llu frameUs=%u band=%u",
                        bandStage, opt.antiBandingHz, (unsigned long long)spanFrames, frameUs, liveBand);
@@ -1363,11 +1366,11 @@ class Stream {
   uint32_t eMax() const
   {
     const uint32_t cap = mode_ ? (rear_ ? mode_->b : mode_->c) - xf().eMargin : xf().eDefault;
-    return rear_ ? cap & ~1u : cap;
+    return (rear_ && !ERHAI_CAMERA_REAR_IS_OV13B10) ? cap & ~1u : cap;
   }
   bool aeApply(uint32_t e, uint32_t g)
   {
-    if (rear_) e &= ~1u;
+    if (rear_ && !ERHAI_CAMERA_REAR_IS_OV13B10) e &= ~1u;
     if (!s.controlSensor(e, g)) return false;
     r_.aeWrites += 2;
     r_.exposure = e;

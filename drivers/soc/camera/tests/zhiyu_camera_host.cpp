@@ -4,6 +4,12 @@
 #include <string.h>
 #include "../Dw9807Vcm.h"
 #include "../Ov13b10.h"
+#include "CameraHw.h"
+#include "CameraLease.h"
+#include "CameraPower.h"
+#include "CameraStream.h"
+#include "CciMaster.h"
+#include "LensMotor.h"
 
 using namespace sm8750camera;
 
@@ -88,6 +94,109 @@ int main() {
     assert(ov13b10SetGain(ov, 0x200u));
     assert(ov13b10SetStream(ov, true) && ov.lastMode == 1u);
     assert(ov13b10SetStream(ov, false) && ov.lastMode == 0u);
+
+    // Verify TB378FC live Sm8750Camera wiring (OV13B10 + GC08A8 + DW9807 + CCI0 M0 + TLMM rear reset + 19.2 MHz MCLK + 24 MiB arena).
+    static_assert(ERHAI_CAMERA_REAR_IS_OV13B10 == 1u);
+    static_assert(ERHAI_CAMERA_FRONT_IS_GC08A8 == 1u);
+    static_assert(ERHAI_CAMERA_REAR_LENS_IS_DW9807 == 1u);
+    static_assert(kCciMaster == 0u);
+    static_assert(kHasRearResetGpio);
+    static_assert(kPins[kPinRearReset].gpio == 11u);
+    static_assert(kSensors[0].idReg == 0x300au && kSensors[0].idValue == 0x560d42u);
+    static_assert(kSensors[1].idReg == 0x03f0u && kSensors[1].idValue == 0x08a8u);
+    static_assert(kSensors[0].mclk == 3u && kSensors[0].mclkHz == kXoHz);
+    static_assert(kSensors[1].mclk == 4u && kSensors[1].mclkHz == kXoHz);
+    static_assert(kMaxCameraArenaBytes == (24u << 20));
+    static_assert(cciResetMaster(0u) == kCciResetM0 && cciResetMaster(1u) == kCciResetM1);
+
+    // Verify Bayer orders and ping-pong DMA layouts for both live sensors.
+    assert(sensorBayer(kSm8750CameraRear) == kSm8750CameraGRBG);
+    assert(sensorBayer(kSm8750CameraFront) == kSm8750CameraRGGB);
+    PairLayout rearPair{}, frontPair{};
+    assert(pairLayout(2104u, 1560u, rearPair) && rearPair.arena <= kMaxCameraArenaBytes);
+    assert(pairLayout(3264u, 2448u, frontPair) && frontPair.arena == (20u << 20));
+    assert(tableMode("ov13b10", 2104u, 1560u) != nullptr);
+    assert(tableMode("ov13b10", 4208u, 3120u) != nullptr);
+    assert(tableMode("gc08a8", 3264u, 2448u) != nullptr);
+
+    // Verify live SmartSens<Ops> dispatch for TB378FC rear OV13B10 and front GC08A8.
+    struct LiveSensorMock {
+        uint32_t expectedId = 0;
+        uint16_t expectedIdReg = 0;
+        unsigned expectedIdBytes = 0;
+        unsigned writeCount = 0;
+        uint16_t lastReg = 0;
+        uint32_t lastVal = 0;
+        uint32_t vtsWritten = 0;
+        uint32_t gainWritten = 0;
+        uint32_t expWritten = 0;
+        bool vote(erhaicamera::Rail, bool) { return true; }
+        bool reset(const erhaicamera::BoardSensor &, bool) { return true; }
+        bool mclk(unsigned, unsigned hz, bool) { return hz == 19200000u; }
+        void delay(unsigned) {}
+        bool read(unsigned, unsigned reg, unsigned bytes, uint32_t &val) {
+            assert(reg == expectedIdReg && bytes == expectedIdBytes);
+            val = expectedId;
+            return true;
+        }
+        bool write(unsigned, unsigned reg, unsigned, unsigned val) {
+            ++writeCount;
+            lastReg = uint16_t(reg);
+            lastVal = val;
+            if (reg == 0x380eu) vtsWritten = val;
+            if (reg == 0x3508u || reg == 0x0204u) gainWritten = val;
+            if (reg == 0x3500u || reg == 0x0202u) expWritten = val;
+            return true;
+        }
+    };
+    {
+        LiveSensorMock rm{0x560d42u, 0x300au, 3u};
+        erhaicamera::SmartSens<LiveSensorMock> rear(rm, kSensorBoards[0], erhaicamera::Sensor::rear);
+        assert(rear.powerOn() && rear.identify() && rear.configure(true));
+        assert(rm.vtsWritten == 3196u);
+        assert(rm.expWritten == 1000u && rm.gainWritten == 0x0100u);
+        assert(rear.controls(1501u, 15872u)); // odd exposure allowed on OV13B10; 15.5x -> 0x0f80
+        assert(rm.expWritten == 1501u && rm.gainWritten == 0x0f80u);
+        assert(rear.start() && rm.lastReg == 0x0100u && rm.lastVal == 1u);
+        assert(rear.stop() && rm.lastReg == 0x0100u && rm.lastVal == 0u);
+        assert(rear.powerOff());
+    }
+    {
+        LiveSensorMock fm{0x08a8u, 0x03f0u, 2u};
+        erhaicamera::SmartSens<LiveSensorMock> front(fm, kSensorBoards[1], erhaicamera::Sensor::front);
+        assert(front.powerOn() && front.identify() && front.configure(true));
+        assert(fm.writeCount == 265u + 173u + 2u);
+        assert(fm.expWritten == 1000u && fm.gainWritten == 1024u);
+        assert(front.controls(2000u, 4096u));
+        assert(fm.expWritten == 2000u && fm.gainWritten == 4096u);
+        assert(front.start() && fm.lastReg == 0x0100u && fm.lastVal == 1u);
+        assert(front.stop() && fm.lastReg == 0x0100u && fm.lastVal == 0u);
+        assert(front.powerOff());
+    }
+
+    // Verify LensMotor DW9807 wiring sends only 2-byte I2C writes and clamps to 400.
+    struct LiveLensMock {
+        unsigned twoByteWrites = 0, burstWrites = 0;
+        uint8_t regs[16] = {};
+        bool rail(bool) { return true; }
+        bool write(const uint8_t *b, unsigned n) {
+            if (n == 2u) { ++twoByteWrites; if (b[0] < sizeof regs) regs[b[0]] = b[1]; return true; }
+            ++burstWrites;
+            return false;
+        }
+        bool stored(uint16_t, uint8_t *, unsigned) { return false; }
+        void delay(unsigned) {}
+        uint64_t nowUs() { return 100000u; }
+    };
+    LiveLensMock lm;
+    LensMotor<LiveLensMock &> lens(lm);
+    lens.powerOn();
+    lens.start();
+    assert(lens.ready() && lm.burstWrites == 0u);
+    assert(lens.move(600u) && lens.position() == kDw9807Max);
+    assert(lm.regs[3] == ((kDw9807Max >> 8) & 3u) && lm.regs[4] == (kDw9807Max & 0xffu));
+    lens.off();
+    assert(!lens.ready() && lm.burstWrites == 0u);
 
     printf("PASS: zhiyu_camera_host\n");
     return 0;

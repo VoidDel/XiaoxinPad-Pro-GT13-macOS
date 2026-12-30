@@ -77,7 +77,7 @@ static void test_ccm_and_tone_lut_invariants(void)
         lin, lut, yBuf, uvBuf, 8u, 8u,
         16u, 16u, 0u, 0u, 16u, 16u,
         8u, 8u, 3u,
-        3215u, 3215u, 3215u, erhaiIspBuildCcm(0u),
+        3215u, 3215u, 3215u, 3010, erhaiIspBuildCcm(0u),
         1u, 1, 0,
     };
     erhaiIspRenderBlocks(&job, 0u, 4u);
@@ -93,10 +93,14 @@ static void test_ccm_and_tone_lut_invariants(void)
   }
 
   // Highlight clip protection: saturated sensor white under strong indoor AWB gains
-  // must stay near-white (no magenta dip on G).
+  // must stay pure white (no purple/magenta dip on G even at low digital gain).
   uint8_t hr = 0, hg = 0, hb = 0;
   erhaiIspShadePixel(959u, 959u, 959u, 5200u, 3900u, 7800u, lut, &hr, &hg, &hb);
-  assert(hr == 255u && hb == 255u && hg >= 245u);
+  assert(hr == 255u && hb == 255u && hg == 255u);
+  erhaiIspShadePixel(959u, 959u, 959u, 5785u, 2732u, 5785u, lut, &hr, &hg, &hb);
+  assert(hr == 255u && hb == 255u && hg == 255u);
+  erhaiIspShadePixel(650u, 959u, 650u, 5785u, 2732u, 5785u, lut, &hr, &hg, &hb);
+  assert(hr == hg && hg == hb && hr >= 245u);
 
   // CCM improves channel separation for a desaturated raw skin/red tone (R=500, G=350, B=260).
   uint8_t sr = 0, sg = 0, sb = 0;

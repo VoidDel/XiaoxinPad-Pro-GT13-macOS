@@ -97,6 +97,11 @@ def version():
                 'sdam_offset', 'sdam_stage_offset', 'sdam_of_suffix', 'sdam_header_offset', 'sdam_header_value')},
             'esp_label': board.get('boot', {}).get('menu', {}).get('esp_label') or layout['ESP_NAME'],
         },
+        'camera_isp': {
+            'rear_rotate180': int(board.get('camera', {}).get('rear_isp_rotate180', 1)),
+            'front_rotate180': int(board.get('camera', {}).get('front_isp_rotate180', 1)),
+            'use_erhai_shading': int(board.get('camera', {}).get('use_erhai_shading', 1)),
+        },
         'erhaistatus': erhaistatus_pin(),
     }
     state = hashlib.sha256(json.dumps(meta, sort_keys=True).encode())

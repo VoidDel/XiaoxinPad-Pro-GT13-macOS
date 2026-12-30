@@ -156,7 +156,8 @@ struct Pin {
   uint8_t driveMa;    // KDTS default state
   uint8_t pull;       // KDTS default state (SM8750 TLMM: 0 bias-disable, 3 bias-pull-up)
 };
-// Sensor bus and clock pads from the generated board header (sm8750.dtsi cci0_1_default, qup_i2c9_data_clk, cam1/4_default).
+// Sensor bus and clock pads from the generated board header.
+constexpr bool kHasRearResetGpio = (ERHAI_CAMERA_REAR_RESET_PPID == 0u) && (ERHAI_CAMERA_REAR_RESET_GPIO != 0u);
 constexpr Pin kPins[] = {
  {"cci-sda", ERHAI_CAMERA_REAR_SDA, PinRole::i2cSda, 1, 2, 3},
  {"cci-scl", ERHAI_CAMERA_REAR_SCL, PinRole::i2cScl, 1, 2, 3},
@@ -165,9 +166,17 @@ constexpr Pin kPins[] = {
  {"front-scl", ERHAI_CAMERA_FRONT_SCL, PinRole::i2cScl, 1, 2, 3},
  {"front-mclk", ERHAI_CAMERA_FRONT_MCLK_GPIO, PinRole::mclk, 1, 2, 0},
  {"front-reset", ERHAI_CAMERA_FRONT_RESET_GPIO, PinRole::reset, 0, 2, 0},
+#if ERHAI_CAMERA_REAR_RESET_PPID == 0u && ERHAI_CAMERA_REAR_RESET_GPIO != 0u
+ {"rear-reset", ERHAI_CAMERA_REAR_RESET_GPIO, PinRole::reset, 0, 2, 0},
+#endif
 };
 constexpr unsigned kPinCount = sizeof kPins / sizeof kPins[0];
-enum : unsigned { kPinCciSda, kPinCciScl, kPinRearMclk, kPinFrontSda, kPinFrontScl, kPinFrontMclk, kPinFrontReset };
+enum : unsigned {
+ kPinCciSda, kPinCciScl, kPinRearMclk, kPinFrontSda, kPinFrontScl, kPinFrontMclk, kPinFrontReset,
+#if ERHAI_CAMERA_REAR_RESET_PPID == 0u && ERHAI_CAMERA_REAR_RESET_GPIO != 0u
+ kPinRearReset,
+#endif
+};
 constexpr uint32_t drvField(unsigned ma) { return uint32_t(ma / 2 - 1) << kTlmmDrvShift; }
 constexpr unsigned drvMa(uint32_t cfg) { return (((cfg & kTlmmDrvMask) >> kTlmmDrvShift) + 1) * 2; }
 constexpr unsigned pinFunction(uint32_t cfg) { return (cfg & kTlmmFuncMask) >> kTlmmFuncShift; }
@@ -201,7 +210,8 @@ constexpr uint32_t kVrmVoltage = 0, kVrmEnable = 4, kVrmMode = 8, kVrmModeHpm = 
 // the XO (19.2 MHz: the RCG's reset source, no PLL) and so takes the timing set Linux has for a 19.2 MHz CCI clock (the msm8916/
 // msm8974 parts' "fast" set: 400 kHz) or its "standard" set (100 kHz).
 constexpr uint32_t kCciHwVersion = 0x000, kCciResetCmd = 0x004, kCciQueueStart = 0x008, kCciHaltReq = 0x034;
-constexpr uint32_t kCciResetAll = 0x0f73f3f7, kCciResetM1 = 0x0003f001;
+constexpr uint32_t kCciResetAll = 0x0f73f3f7, kCciResetM0 = 0x000003f1, kCciResetM1 = 0x0003f001;
+constexpr uint32_t cciResetMaster(unsigned m) { return m ? kCciResetM1 : kCciResetM0; }
 constexpr uint32_t cciSclCtl(unsigned m) { return 0x100u + 0x100u * m; }
 constexpr uint32_t cciSdaCtl0(unsigned m) { return 0x104u + 0x100u * m; }
 constexpr uint32_t cciSdaCtl1(unsigned m) { return 0x108u + 0x100u * m; }
@@ -234,15 +244,16 @@ struct CciTiming {
 };
 constexpr CciTiming kCciXo100k = {78, 114, 28, 28, 10, 77, 118, 0, 6, 1};   // 19.2 MHz CCI clock, 100 kHz
 constexpr CciTiming kCciXo400k = {20, 28, 21, 21, 13, 18, 32, 0, 6, 3};     // 19.2 MHz CCI clock, 400 kHz
-constexpr unsigned kCciMaster = 1;
+constexpr unsigned kCciMaster = ERHAI_CAMERA_REAR_CCI_MASTER;
 
 // ------------------------------------------------------------------------------------------------------------------ sensors
-// SmartSens identities; board routing is generated.
+// Board sensor identities and routing from the generated board header.
 enum class Sensor : uint8_t { rear, front };
 struct SensorFacts {
   const char *name, *part;
   uint8_t address;
-  uint16_t idReg, idValue;
+  uint16_t idReg;
+  uint32_t idValue;
   unsigned idTries, idRetryMs;
   unsigned mclk;                 // MCLK index in cambistmclkcc
   uint32_t mclkHz;               // what the sensor's driver programs
@@ -250,11 +261,15 @@ struct SensorFacts {
   uint32_t linkHz;
 };
 constexpr SensorFacts kSensors[2] = {
- {"rear", "SC1300CS", ERHAI_CAMERA_REAR_ADDRESS, 0x3107, 0xc658, 1, 0, ERHAI_CAMERA_REAR_MCLK, ERHAI_CAMERA_MCLK_HZ, ERHAI_CAMERA_REAR_PHY, ERHAI_CAMERA_LANES, ERHAI_CAMERA_REAR_LINK_HZ},
- {"front", "SC820CS", ERHAI_CAMERA_FRONT_ADDRESS, 0x3107, 0xd154, 1, 0, ERHAI_CAMERA_FRONT_MCLK, ERHAI_CAMERA_MCLK_HZ, ERHAI_CAMERA_FRONT_PHY, ERHAI_CAMERA_LANES, ERHAI_CAMERA_FRONT_LINK_HZ},
+ {"rear", ERHAI_CAMERA_REAR_SENSOR, ERHAI_CAMERA_REAR_ADDRESS, erhaicamera::chipIdReg(erhaicamera::Sensor::rear),
+  erhaicamera::chipId(erhaicamera::Sensor::rear), 1, 0, ERHAI_CAMERA_REAR_MCLK, ERHAI_CAMERA_MCLK_HZ, ERHAI_CAMERA_REAR_PHY,
+  ERHAI_CAMERA_LANES, ERHAI_CAMERA_REAR_LINK_HZ},
+ {"front", ERHAI_CAMERA_FRONT_SENSOR, ERHAI_CAMERA_FRONT_ADDRESS, erhaicamera::chipIdReg(erhaicamera::Sensor::front),
+  erhaicamera::chipId(erhaicamera::Sensor::front), 1, 0, ERHAI_CAMERA_FRONT_MCLK, ERHAI_CAMERA_MCLK_HZ, ERHAI_CAMERA_FRONT_PHY,
+  ERHAI_CAMERA_LANES, ERHAI_CAMERA_FRONT_LINK_HZ},
 };
 constexpr erhaicamera::BoardSensor kSensorBoards[] = {
- {ERHAI_CAMERA_REAR_ADDRESS,ERHAI_CAMERA_REAR_MCLK,ERHAI_CAMERA_MCLK_HZ,ERHAI_CAMERA_REAR_PHY,ERHAI_CAMERA_REAR_LINK_HZ,ERHAI_CAMERA_LANES,ERHAI_CAMERA_REAR_SDA,ERHAI_CAMERA_REAR_SCL,0,ERHAI_CAMERA_REAR_RESET_PPID},
+ {ERHAI_CAMERA_REAR_ADDRESS,ERHAI_CAMERA_REAR_MCLK,ERHAI_CAMERA_MCLK_HZ,ERHAI_CAMERA_REAR_PHY,ERHAI_CAMERA_REAR_LINK_HZ,ERHAI_CAMERA_LANES,ERHAI_CAMERA_REAR_SDA,ERHAI_CAMERA_REAR_SCL,ERHAI_CAMERA_REAR_RESET_GPIO,ERHAI_CAMERA_REAR_RESET_PPID},
  {ERHAI_CAMERA_FRONT_ADDRESS,ERHAI_CAMERA_FRONT_MCLK,ERHAI_CAMERA_MCLK_HZ,ERHAI_CAMERA_FRONT_PHY,ERHAI_CAMERA_FRONT_LINK_HZ,ERHAI_CAMERA_LANES,ERHAI_CAMERA_FRONT_SDA,ERHAI_CAMERA_FRONT_SCL,ERHAI_CAMERA_FRONT_RESET_GPIO,0},
 };
 // Legacy diagnostic timing constants; sensor timing is in SmartSens.h.
@@ -412,8 +427,12 @@ struct ExposureFacts {
   uint8_t gBytes;
   uint32_t gMin, gMax, gDefault, gUnit;   // gUnit: the code of 1x
 };
-constexpr ExposureFacts kRearExposure = {0x3e00, 3, 4, 5, 1000, 0x3e09, 1, 1024, 16384, 1024, 1024};
-constexpr ExposureFacts kFrontExposure = {0x3e00, 3, 2, 4, 1000, 0x3e08, 1, 1024, 16384, 1024, 1024};
+constexpr ExposureFacts kRearExposure = ERHAI_CAMERA_REAR_IS_OV13B10
+    ? ExposureFacts{0x3500, 3, 4, 8, 1000, 0x3508, 2, 1024, 15872, 1024, 1024}
+    : ExposureFacts{0x3e00, 3, 4, 5, 1000, 0x3e09, 1, 1024, 16384, 1024, 1024};
+constexpr ExposureFacts kFrontExposure = ERHAI_CAMERA_FRONT_IS_GC08A8
+    ? ExposureFacts{0x0202, 2, 4, 16, 1000, 0x0204, 2, 1024, 16384, 1024, 1024}
+    : ExposureFacts{0x3e00, 3, 2, 4, 1000, 0x3e08, 1, 1024, 16384, 1024, 1024};
 constexpr unsigned kRawBlack = 64;      // SmartSens RAW10 fixed black level
 constexpr unsigned kRawSaturated = 1000;
 

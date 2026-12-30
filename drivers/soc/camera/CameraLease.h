@@ -32,10 +32,20 @@ namespace sm8750camera {
 // 0x3221 = 0, even window start). The Linux reference drivers declare RGGB from Android
 // bus captures without a colour target, which swaps red and blue in the software ISP.
 constexpr uint32_t kSensorBayer = kSm8750CameraBGGR;
+inline uint32_t sensorBayer(uint32_t sensor) {
+#ifdef ERHAI_CAMERA_REAR_IS_OV13B10
+    if (sensor == kSm8750CameraRear && ERHAI_CAMERA_REAR_IS_OV13B10) return kSm8750CameraGRBG;
+#endif
+#ifdef ERHAI_CAMERA_FRONT_IS_GC08A8
+    if (sensor == kSm8750CameraFront && ERHAI_CAMERA_FRONT_IS_GC08A8) return kSm8750CameraRGGB;
+#endif
+    (void)sensor;
+    return kSensorBayer;
+}
 inline bool validAntiBandingHz(uint32_t hz) { return hz == 0u || hz == 50u || hz == 60u; }
 inline Sm8750CameraLiveFrame describeLiveFrame(uint32_t sensor, uint32_t slot, uint32_t width, uint32_t height,
     uint32_t bytes, uint32_t exposure, uint32_t gain, uint64_t sequence, uint64_t sof, uint64_t drops) {
-    return {kSm8750CameraLiveVersion,sensor,slot,width,height,bytes/height,kSensorBayer,64,
+    return {kSm8750CameraLiveVersion,sensor,slot,width,height,bytes/height,sensorBayer(sensor),64,
             exposure,gain,1024,bytes,sequence,sof,drops};
 }
 }

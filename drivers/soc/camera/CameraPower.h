@@ -78,7 +78,7 @@ struct SensorResult {
   Sensor which = Sensor::rear;
   const char *bus = "";
   uint32_t mclkHz = 0;
-  uint16_t id = 0;
+  uint32_t id = 0;
   unsigned tries = 0;
   int failedStep = 0;
   Failure failure = Failure::none;
@@ -136,7 +136,8 @@ class Session {
     r_.which = which;
     rear_ = which == Sensor::rear;
     f_ = &kSensors[rear_ ? 0 : 1];
-    r_.bus = rear_ ? (opt.rearCci ? "CCI0 master 1" : "software I2C gpio115/116") : "software I2C gpio4/5";
+    r_.bus = rear_ ? (opt.rearCci ? (kCciMaster ? "CCI0 master 1" : "CCI0 master 0") : "software I2C rear")
+                   : "software I2C front";
     found_ = s;
     bringUp(loader, pmic, so, s);
     return r_.idOk;
@@ -149,10 +150,16 @@ class Session {
   void assertReset()
   {
     if (rear_) {
+#if ERHAI_CAMERA_REAR_RESET_PPID == 0u && ERHAI_CAMERA_REAR_RESET_GPIO != 0u
+      if (u_.pin[kPinRearReset]) {
+        if (pinLevel(kPinRearReset, false, "rear reset asserted") && sensorConstructed_) device().resetAsserted();
+      }
+#else
       if (sensorConstructed_) {
         if (ops.rearReset(false)) device().resetAsserted();
         else ++r_.offWarnings;
       }
+#endif
     } else if (u_.pin[kPinFrontReset]) {
       if (pinLevel(kPinFrontReset, false, "reset asserted") && sensorConstructed_) device().resetAsserted();
     }
@@ -188,7 +195,7 @@ class Session {
 
   bool configureSensor(bool bin) { return sensorConstructed_ && device().configure(bin); }
   bool controlSensor(unsigned exposure, unsigned gain) {
-    if (rear_) exposure &= ~1u;
+    if (rear_ && !ERHAI_CAMERA_REAR_IS_OV13B10) exposure &= ~1u;
     return sensorConstructed_ && device().controls(exposure, gain);
   }
   // The rear lens (0..kLensMax). Its failure is the lens's alone: neither the session nor its result shows it.
@@ -206,7 +213,7 @@ class Session {
                            kCcCci0Rcg + kRcgN, kCcCci0Rcg + kRcgD};
     for (uint64_t o : cc)
       if (pa == kCamCc + o) return true;
-    const unsigned mclks[2] = {1, 4};
+    const unsigned mclks[2] = {ERHAI_CAMERA_REAR_MCLK, ERHAI_CAMERA_FRONT_MCLK};
     const uint32_t rcgRegs[5] = {0, kRcgCfg, kRcgM, kRcgN, kRcgD};
     for (unsigned n : mclks) {
       for (uint32_t o : rcgRegs)
@@ -464,13 +471,20 @@ class Session {
     u_.mclkWords[1] = ops.rd(rcg + kRcgM);
     u_.mclkWords[2] = ops.rd(rcg + kRcgN);
     u_.mclkWords[3] = ops.rd(rcg + kRcgD);
-    if (!pllOn()) return fail(step, Failure::pll);
-    // 24 MHz = 960 MHz / 10 x 1/4: source 3, half divider 19, dual-edge M/N with M 1, N 4 (N reg ~(N - M), D reg ~clamp(N, M, 2 (N - M))).
-    const uint32_t m = 1, nn = 4, mask = 0xff, nReg = ~(nn - m) & mask, dReg = ~nn & mask;
-    u_.mclkRcg = true;
-    if (!rcgSet(rcg, 19u | 3u << 8 | 2u << 12, true, m, nReg, dReg, "MCLK RCG CFG: PLL0 / 10, M/N 1/4 (24 MHz)"))
-      return fail(step, Failure::rcg);
-    r_.mclkHz = 24000000;
+    if (f_->mclkHz == kXoHz) {
+      u_.mclkRcg = true;
+      if (!rcgSet(rcg, kRcgCfgXo, false, 0, 0, 0, "MCLK RCG CFG: XO / 1 (19.2 MHz)"))
+        return fail(step, Failure::rcg);
+      r_.mclkHz = uint32_t(kXoHz);
+    } else {
+      if (!pllOn()) return fail(step, Failure::pll);
+      // 24 MHz = 960 MHz / 10 x 1/4: source 3, half divider 19, dual-edge M/N with M 1, N 4 (N reg ~(N - M), D reg ~clamp(N, M, 2 (N - M))).
+      const uint32_t m = 1, nn = 4, mask = 0xff, nReg = ~(nn - m) & mask, dReg = ~nn & mask;
+      u_.mclkRcg = true;
+      if (!rcgSet(rcg, 19u | 3u << 8 | 2u << 12, true, m, nReg, dReg, "MCLK RCG CFG: PLL0 / 10, M/N 1/4 (24 MHz)"))
+        return fail(step, Failure::rcg);
+      r_.mclkHz = 24000000;
+    }
     u_.mclkBranch = true;
     if (!branchOn(kMclkCc + mclkBranch(n), "MCLK branch on")) {
       mclkReport(n, "its branch did not run");
@@ -702,7 +716,7 @@ class Session {
     ops.step(kStepController, viaCci() ? "the bus: CCI0's pins, the controller" : "the bus: software I2C pins (GPIO, released)");
     if (!busUp(kStepController) || stopHere(kStepController)) return false;
     if (!device().identify()) {
-      if (viaCci()) busNote("sensor", 0x3107, r_.cci);
+      if (viaCci()) busNote("sensor", f_->idReg, r_.cci);
       return fail(kStepId, r_.id && r_.id != f_->idValue ? Failure::idMismatch : Failure::idRead);
     }
     r_.idOk = true;
@@ -723,6 +737,9 @@ class Session {
     busDown();
     pinRestore(rear_ ? kPinRearMclk : kPinFrontMclk);
     if (!rear_) pinRestore(kPinFrontReset);
+#if ERHAI_CAMERA_REAR_RESET_PPID == 0u && ERHAI_CAMERA_REAR_RESET_GPIO != 0u
+    if (rear_) pinRestore(kPinRearReset);
+#endif
     gccBranchOff(2, kGccMclkAhb, "GCC MCLK controller AHB off (as found)");
     gccBranchOff(1, kGccCameraXo, "GCC camera XO off (as found)");
     gccBranchOff(0, kGccCameraAhb, "GCC camera AHB off (as found)");
@@ -762,8 +779,18 @@ class Session {
     }
     bool reset(const erhaicamera::BoardSensor &, bool high) {
       auto &s=*session;
-      const bool ok = s.rear_ ? s.ops.rearReset(high) : !s.u_.pin[kPinFrontReset] ?
-          s.pinOut(kPinFrontReset, high, "front reset") : s.pinLevel(kPinFrontReset, high, "front reset");
+      bool ok = false;
+      if (s.rear_) {
+#if ERHAI_CAMERA_REAR_RESET_PPID == 0u && ERHAI_CAMERA_REAR_RESET_GPIO != 0u
+        ok = !s.u_.pin[kPinRearReset] ? s.pinOut(kPinRearReset, high, "rear reset")
+                                      : s.pinLevel(kPinRearReset, high, "rear reset");
+#else
+        ok = s.ops.rearReset(high);
+#endif
+      } else {
+        ok = !s.u_.pin[kPinFrontReset] ? s.pinOut(kPinFrontReset, high, "front reset")
+                                       : s.pinLevel(kPinFrontReset, high, "front reset");
+      }
       return ok && (!high || !s.stopHere(kStepReset));
     }
     bool mclk(unsigned, unsigned, bool on) {
@@ -778,7 +805,7 @@ class Session {
       else { const uint8_t a[]={uint8_t(reg>>8),uint8_t(reg)};
         ok=(s.r_.i2c=s.bit_.writeRead(address,a,2,data,bytes))==I2c::ok; }
       value=0; for (unsigned i=0;i<bytes;++i) value=(value<<8)|data[i];
-      s.r_.id=uint16_t(value); ++s.r_.tries; return ok;
+      s.r_.id=value; ++s.r_.tries; return ok;
     }
     bool write(unsigned, unsigned reg, unsigned bytes, unsigned value) { return session->sensorWrite(reg,bytes,value); }
   } adapter_{this};

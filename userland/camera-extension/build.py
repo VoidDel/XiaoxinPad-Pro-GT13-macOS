@@ -4,6 +4,7 @@
 import os
 from pathlib import Path
 import plistlib
+import runpy
 import shutil
 import subprocess
 import sys
@@ -19,12 +20,19 @@ EXEC_NAME = 'ErhaiCameraExtension'
 def build(work):
     source = Path(__file__).resolve().parent
     driver = source.parents[1] / 'drivers/soc/camera'
+    cam_cfg = runpy.run_path(str(source.parents[1] / 'tools/board.py'))['CONFIG'].get('camera', {})
+    rear_rot180 = int(cam_cfg.get('rear_isp_rotate180', 1))
+    front_rot180 = int(cam_cfg.get('front_isp_rotate180', 1))
+    use_shading = int(cam_cfg.get('use_erhai_shading', 1))
     work.mkdir(parents=True, exist_ok=True)
     sdk, cc, ld, signer = (os.environ[k] for k in ('SDK', 'CC', 'LD', 'SIGNER'))
 
     obj = work / 'ErhaiCameraExtension.o'
     flags = ['-target', 'arm64e-apple-macos14.0', '-isysroot', sdk, '-O3',
              '-Wall', '-Wextra', '-Werror', '-fobjc-arc', '-fblocks',
+             f'-DERHAI_ISP_REAR_ROTATE180={rear_rot180}',
+             f'-DERHAI_ISP_FRONT_ROTATE180={front_rot180}',
+             f'-DERHAI_ISP_USE_ERHAI_SHADING={use_shading}',
              '-I', str(source), '-I', str(driver)]
     subprocess.run([cc, *flags, '-c', str(source / 'ErhaiCameraExtension.m'), '-o', str(obj)], check=True)
 

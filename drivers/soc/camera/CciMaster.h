@@ -167,10 +167,10 @@ class CciMaster {
   {
     ++resets;
     const unsigned m = kCciMaster;
-    io_.wr(io_.ctx, kCciHaltReq, 1u << m, "CCI HALT_REQ: master 1");
+    io_.wr(io_.ctx, kCciHaltReq, 1u << m, "CCI HALT_REQ: master");
     waitBits(cciHaltAck(m));
     clearIrq(lastStatus);
-    io_.wr(io_.ctx, kCciResetCmd, kCciResetM1, "CCI RESET_CMD: master 1");
+    io_.wr(io_.ctx, kCciResetCmd, cciResetMaster(m), "CCI RESET_CMD: master");
     waitBits(kCciRstDone);
     clearIrq(lastStatus);
   }

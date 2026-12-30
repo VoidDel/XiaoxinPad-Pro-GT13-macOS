@@ -503,7 +503,7 @@ void reportControllers(const Survey &s)
       note("mclk%u: rcg %08x/%08x m %02x n %02x d %02x (source %u%s, %llu Hz from the XO) branch %08x (%s)%s", i, m.rcg[i].cmd,
            m.rcg[i].cfg, m.rcg[i].m & 0xff, m.rcg[i].n & 0xff, m.rcg[i].d & 0xff, rcgSource(m.rcg[i].cfg),
            m.rcg[i].rootOff ? ", root off" : "", (unsigned long long)m.rcg[i].hz, m.branch[i], branchWord(m.branch[i]),
-           i == 1 ? " <- rear (24 MHz in Linux)" : i == 4 ? " <- front (19.2 MHz)" : "");
+           i == ERHAI_CAMERA_REAR_MCLK ? " <- rear" : i == ERHAI_CAMERA_FRONT_MCLK ? " <- front" : "");
   }
   for (unsigned i = 0; i < kBlockCount; ++i) {
     const BlockState &b = s.blocks[i];

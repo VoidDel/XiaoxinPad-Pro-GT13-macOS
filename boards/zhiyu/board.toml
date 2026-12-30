@@ -650,6 +650,7 @@ rear_link_hz = 560000000
 rear_lens_address = 0x0c
 rear_eeprom_address = 0x50
 rear_rotation_deg = 90
+rear_isp_rotate180 = 0
 front_address = 0x31
 front_sda = 117
 front_scl = 118
@@ -659,6 +660,8 @@ front_reset_gpio = 7
 front_phy = 1
 front_link_hz = 336000000
 front_rotation_deg = 270
+front_isp_rotate180 = 0
+use_erhai_shading = 0
 mclk_hz = 19200000
 lanes = 4
 # 10 rails in fixed order: rear (DVDD, DOVDD, AVDD), front (DOVDD, DVDD, AVDD), VCM (VAF), shared PHY (ON-only).

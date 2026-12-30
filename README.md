@@ -33,11 +33,13 @@
   - `Sm8750Wifi` 修复联想 WCN7860 固件 `WLAN.GNG.1.0-03969.5` 的 `WMI_RSRC_CFG_FLAGS2_RX_PEER_METADATA_VERSION = V1A`（彻底消除关联首个 TX 帧触发 `ExIPC cause=600a` 崩溃），Wi-Fi 7 稳定关联收发；
   - `Sm8750Bluetooth`（`brhbtfw20.mbn` + H4 0 超时）稳定工作；
   - `ErhaiAudio` 4×4 Q14 MFC 混音修复 + 四路 `AW88480` 功放，四扬声器音频输出正常。
+- **前后双摄 + VCM 对焦与 ISP（已实机验证）**：
+  - `Sm8750Camera` 完整接入后置 `OV13B10`（13MP，CCI0 Master 0 `0x36`，`MCLK3 = 19.2 MHz`，TLMM GPIO 11 复位，CSIPHY5 `560 MHz`，`2104×1560` RAW10 30 fps，`GRBG`）+ `DW9807` VCM 对焦马达（`0x0c` 独立双字节写入）与前置 `GC08A8`（8MP，软件 I2C GPIO 117/118 `0x31`，`MCLK4 = 19.2 MHz`，CSIPHY1 `336 MHz`，`3264×2448` RAW10 24 MiB SMMU 双缓冲，`RGGB`）；
+  - `ErhaiCameraIsp` 适配 TB378FC 横屏正向输出（`rear_isp_rotate180=0`、`front_isp_rotate180=0`），禁用一加专属镜头阴影表（`use_erhai_shading=0`），并加入高光裁切去饱和滚降消除白光过曝偏紫，前后摄实时预览与热切换均已实机通过。
 - **待继续接入 / 待真机复核项**：
   - `ZhiyuSdhc.h`（内置 microSD）与 `PersistMac.h`（内核直读 `persist` MAC）已有单元测试，待接入内核启动路径；
   - `installer.img` 本地传感器配置打包（[ZHIYU-SENSOR-PACK-DESIGN.md](docs/ZHIYU-SENSOR-PACK-DESIGN.md) PR 3）；
-  - 前后双摄（`GC08A8` / `OV13B10` + `DW9807`）与 USB-C DP 外接屏 4K/5K 实机复核；
-  - 磁吸合盖休眠策略（当前默认 `sm8750-policy-lid=0`）。
+  - USB-C DP 外接屏 4K/5K 实机复核与磁吸合盖休眠策略（当前默认 `sm8750-policy-lid=0`）。
 
 ---
 
@@ -53,7 +55,7 @@
 | **原厂磁吸键盘** | 联想 TB378FC 磁吸 Pogo 键盘与四指触控板（`VID 0x17ef / PID 0x62b2`） | `ZhiyuKeyboard`（`drivers/board/zhiyu/keyboard/`）+ `ErhaiCoverHID`：QUP1 SE2 UART2（`0xa88000`，SPI 355）@ `921600 8N1`，半双工 `tx-en` GPIO 29，供电 GPIO 81 / 霍尔检测 GPIO 31 / 唤醒 GPIO 87，PPP 转义校验 + 64B 旋转 XOR 解扰 + Mac Command/Option 映射 + 原生 MT2 触控板 + 显示唤醒 |
 | **音频** | 四路 Awinic AW88480 扬声器（`i2c@a94000` GPIO 52/53，`0x35/0x34/0x36/0x37`，4-slot TDM0）+ WCD939x 双麦 | `ErhaiAudio`（`ZhiyuAw88480.cpp` + `Aw88480Tables.h` + 4×4 Q14 MFC `speaker_mix`）：四扬声器随屏幕四向旋转自动重映射左右声道 + WCD939x 双麦录音 + 可选 Hey Siri AOP HAL 插件 |
 | **传感器** | `sensortek stk_stk6b9x` 环境光 + 加速度计/陀螺仪（ADSP SSC） | `Sm8750Sensors` + `SensorsLoad.c`：从 ESP 读取每机 `EFI/DARWIN/zhiyu-sensors.pack`（`json.lst` + 本机 `persist` 注册表），支持自动亮度与 `sm8750-rotated` 四向自动旋屏 |
-| **前后双摄 + AF** | 前置 `GC08A8`（8MP，CCI1 `0x31`，CSIPHY1）+ 后置 `OV13B10`（13MP，CCI0 `0x36`，CSIPHY5）+ `DW9807` VCM 对焦（`0x0c`） | `Sm8750Camera`（`Gc08a8.h` / `Ov13b10.h` / `Dw9807Vcm.h`）：纯高通原厂 SPMI PMIC 供电，DW9807 独立双字节 MSB/LSB 写入与静音回位，共享 CSIPHY 电源轨严格 ON-only |
+| **前后双摄 + AF** | 前置 `GC08A8`（8MP，GPIO 117/118 `0x31`，CSIPHY1）+ 后置 `OV13B10`（13MP，CCI0 Master 0 `0x36`，CSIPHY5）+ `DW9807` VCM 对焦（`0x0c`） | `Sm8750Camera`（`Ov13b10Tables.h` / `Gc08a8Regs.h` / `LensMotor.h` + `ErhaiCameraIsp.h`）：纯高通 SPMI PMIC 供电、19.2 MHz XO MCLK、TLMM GPIO 11 复位、24 MiB SMMU 双缓冲、DW9807 独立双字节写入、横屏正向无倒置、高光防偏紫与共享 CSIPHY 电源轨 ON-only |
 | **内置 microSD** | SM8750 SDHC2（`0x08804000`）+ BayHub BH201 电平转换器 | `ZhiyuSdhc.h`（`drivers/common/ramblock/`）：仅控制 `ldob9`（2.96V）、**严禁触碰后摄 `ldob8`**，GPIO 55 插拔检测，`0x260` bit24 外部反馈时钟（待接入启动路径） |
 | **电源与护电池** | 11,803 mAh 单芯电池，高通标准 `qcom_battmgr`（原厂充电上限 `9.4 A`） | `ErhaiPower` + `ZhiyuChargeLimit.h`：彻底隔离一加 SC8547A 电荷泵与 CPS8601，支持 80% / 40–60% / 纯旁路供电与重启前停充保护 |
 | **无线与存储** | WCN7860 Wi-Fi 7 + BT 5.4；256 GB / 512 GB UFS 4.0（17 个原厂保护区） | `Sm8750Wifi`（含联想 WMI `V1A` 修复 + AirDrop / 802.1X）+ `Sm8750AirLink` + `Sm8750Bluetooth`（`brhbtfw20.mbn` + H4）+ `NativeUfs`（WriteBooster + 4 路中断投递线程） |

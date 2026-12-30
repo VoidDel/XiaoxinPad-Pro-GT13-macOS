@@ -30,10 +30,13 @@ Verified on real hardware booting standalone on **Slot A** (`boot_a` hooked with
 - **Wi-Fi 7, Bluetooth & Quad Audio (Verified)**:
   - `Sm8750Wifi` fixes Lenovo WCN7860 firmware `WLAN.GNG.1.0-03969.5` via `WMI_RSRC_CFG_FLAGS2_RX_PEER_METADATA_VERSION = V1A`, eliminating TX crash `ExIPC cause=600a`.
   - `Sm8750Bluetooth` (`brhbtfw20.mbn` + H4 zero timeouts) and `ErhaiAudio` (4×4 Q14 MFC mix + quad `AW88480` speakers).
+- **Dual Cameras, VCM Autofocus & ISP (Verified)**:
+  - `Sm8750Camera` drives rear `OV13B10` (13 MP, CCI0 Master 0 `0x36`, `MCLK3 = 19.2 MHz`, TLMM GPIO 11 reset, CSIPHY5 `560 MHz`, `2104×1560` RAW10 30 fps `GRBG`) + `DW9807` VCM (`0x0c`, separate 2-byte MSB/LSB writes) and front `GC08A8` (8 MP, software I2C GPIO 117/118 `0x31`, `MCLK4 = 19.2 MHz`, CSIPHY1 `336 MHz`, `3264×2448` RAW10 24 MiB SMMU ping-pong `RGGB`) over pure SPMI PMIC rails with ON-only shared CSIPHY rails.
+  - `ErhaiCameraIsp` sets upright landscape orientation (`rear_isp_rotate180 = 0`, `front_isp_rotate180 = 0`), disables OnePlus lens shading (`use_erhai_shading = 0`), and adds highlight-clip desaturation roll-off to keep bright white lights neutral white; live preview and front/rear switching verified on hardware.
 - **Pending / Remaining Work**:
   - Wiring `ZhiyuSdhc.h` (microSD) and `PersistMac.h` into kernel boot/storage paths;
   - Bundling local sensor config in `installer.img` (PR 3 of [docs/ZHIYU-SENSOR-PACK-DESIGN.md](docs/ZHIYU-SENSOR-PACK-DESIGN.md));
-  - Live re-verification of dual cameras (`GC08A8` / `OV13B10` + `DW9807`) and external 4K/5K USB-C DP output.
+  - Live re-verification of external 4K/5K USB-C DP output.
 
 ## Verification
 

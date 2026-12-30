@@ -6,12 +6,17 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#ifndef ERHAI_CAMERA_REAR_LENS_IS_DW9807
+#define ERHAI_CAMERA_REAR_LENS_IS_DW9807 0u
+#endif
 
 namespace sm8750camera {
 
 constexpr uint8_t kLensSetup[][2] = {{0xed, 0xab}, {0x06, 0x84}, {0x07, 0x01}, {0x08, 0x6f}};
+constexpr uint8_t kDw9807Setup[][2] = {{0x02, 0x01}, {0x02, 0x00}, {0x02, 0x02}, {0x06, 0x40}, {0x07, 0x60}};
 constexpr uint8_t kLensPosition = 0x03;
 constexpr unsigned kLensMax = 1023;
+constexpr unsigned kDw9807Max = 400;                          // TB378FC dongwoon,focus-range = <0 400>
 constexpr unsigned kLensMoveUs = 11000;                       // AW86017 data sheet, registers 0x06 to 0x08: 0.75 x 14.28 ms
 constexpr unsigned kLensPowerUs = 10000;                      // actuatorDriver's power-up: the I/O supply 1 ms, the motor's 10 ms
 constexpr unsigned kLensSetupUs = 100;                        // actuatorDriver's wait after each word
@@ -41,9 +46,16 @@ class LensMotor {
   {
     if (!on_) return;
     settle();
-    for (const auto &w : kLensSetup) {
-      if (!io.write(w, 2)) return cut();
-      io.delay(kLensSetupUs);
+    if (ERHAI_CAMERA_REAR_LENS_IS_DW9807) {
+      for (unsigned i = 0; i < sizeof kDw9807Setup / sizeof kDw9807Setup[0]; ++i) {
+        if (!io.write(kDw9807Setup[i], 2)) return cut();
+        io.delay(i < 2u ? 1000u : kLensSetupUs);
+      }
+    } else {
+      for (const auto &w : kLensSetup) {
+        if (!io.write(w, 2)) return cut();
+        io.delay(kLensSetupUs);
+      }
     }
     ready_ = true;
     if (!io.stored(kLensStored, stored_, sizeof stored_))
@@ -53,6 +65,7 @@ class LensMotor {
   bool move(unsigned position)
   {
     if (!ready_ || position > kLensMax) return false;
+    if (ERHAI_CAMERA_REAR_LENS_IS_DW9807 && position > kDw9807Max) position = kDw9807Max;
     if (set(position)) return true;
     cut();
     return false;
@@ -62,6 +75,11 @@ class LensMotor {
   {
     while (ready_ && position_ > kLensRest && set(position_ / 2)) {}
     if (ready_) settle();
+    if (ready_ && ERHAI_CAMERA_REAR_LENS_IS_DW9807) {
+      const uint8_t pd[2] = {0x02, 0x01};
+      (void)io.write(pd, 2);
+      io.delay(1000);
+    }
     if (on_) cut();
   }
 
@@ -80,8 +98,15 @@ class LensMotor {
   bool set(unsigned position)
   {
     settle();
-    const uint8_t w[3] = {kLensPosition, uint8_t(position >> 8), uint8_t(position)};
-    if (!io.write(w, 3)) return false;
+    if (ERHAI_CAMERA_REAR_LENS_IS_DW9807) {
+      // GT9772B/DW9807 requires two separate 2-byte I2C transfers for MSB (0x03) and LSB (0x04).
+      const uint8_t msb[2] = {0x03, uint8_t((position >> 8) & 0x03u)};
+      const uint8_t lsb[2] = {0x04, uint8_t(position & 0xffu)};
+      if (!io.write(msb, 2) || !io.write(lsb, 2)) return false;
+    } else {
+      const uint8_t w[3] = {kLensPosition, uint8_t(position >> 8), uint8_t(position)};
+      if (!io.write(w, 3)) return false;
+    }
     position_ = position;
     ++moves_;
     readyUs_ = io.nowUs() + kLensMoveUs;

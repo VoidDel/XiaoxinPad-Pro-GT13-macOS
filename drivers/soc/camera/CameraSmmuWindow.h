@@ -14,8 +14,9 @@ namespace sm8750camera {
 constexpr uint32_t kIovaWindowBase = 0x20000000;   // 512 MiB: inside the first 1 GiB of a 32-bit input space (WifiHw.h's value)
 constexpr uint32_t kIovaBlockBytes = 2u << 20;
 constexpr uint32_t kIovaPageBytes = 4096u;
-// The largest arena of a mode, the rear sensor's 4160x3120 RAW10 frame and its guard (CameraStream.h checks every mode against it).
-constexpr uint32_t kMaxCameraArenaBytes = 16u << 20;
+// The largest arena of a mode: 24 MiB when a full-resolution 8MP live front sensor (GC08A8 3264x2448) uses
+// two ping-pong buffers + guards (22 MiB aligned to 2 MiB), else 16 MiB for SmartSens 4160x3120 single-frame / 2104x1560 pair.
+constexpr uint32_t kMaxCameraArenaBytes = ERHAI_CAMERA_FRONT_IS_GC08A8 ? (24u << 20) : (16u << 20);
 namespace iova {
 
 // ---- the apps SMMU's registers (ARM IHI 0062: global space, then a page per context bank) ----

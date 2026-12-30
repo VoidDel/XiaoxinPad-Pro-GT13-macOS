@@ -6,7 +6,15 @@
 // commit 9c93b939b3198a82775bbe3fb74f6e647b533825 (GPL-2.0).
 #pragma once
 #include "SmartSensTables.h"
+#include "Ov13b10Tables.h"
+#include "Gc08a8Regs.h"
 #include <stddef.h>
+#ifndef ERHAI_CAMERA_REAR_IS_OV13B10
+#define ERHAI_CAMERA_REAR_IS_OV13B10 0u
+#endif
+#ifndef ERHAI_CAMERA_FRONT_IS_GC08A8
+#define ERHAI_CAMERA_FRONT_IS_GC08A8 0u
+#endif
 namespace erhaicamera {
 enum class Sensor { rear, front };
 enum class Rail { dovdd, rearDvdd, frontDvdd, avdd, vaf, phyRear, phyFront, phyPll };
@@ -17,11 +25,27 @@ struct BoardSensor {
     unsigned sda, scl, reset, resetPpid;
 };
 struct Mode { unsigned width, height, hts, vts, pixelRate; };
+constexpr bool rearIsOv13b10() { return ERHAI_CAMERA_REAR_IS_OV13B10 != 0u; }
+constexpr bool frontIsGc08a8() { return ERHAI_CAMERA_FRONT_IS_GC08A8 != 0u; }
 constexpr Mode mode(Sensor s, bool bin) {
-    return s == Sensor::rear ? Mode{bin ? 2104u : 4160u, bin ? 1560u : 3120u, 1250, 3200, 480000000}
-                            : Mode{bin ? 1632u : 3264u, bin ? 1224u : 2448u, 1760, 2500, 264000000};
+    if (s == Sensor::rear) {
+        if (rearIsOv13b10()) return Mode{bin ? 2104u : 4208u, bin ? 1560u : 3120u, 1176u, 3196u, 448000000u};
+        return Mode{bin ? 2104u : 4160u, bin ? 1560u : 3120u, 1250u, 3200u, 480000000u};
+    }
+    if (frontIsGc08a8()) return Mode{3264u, 2448u, 1826u, 2548u, 268800000u};
+    return Mode{bin ? 1632u : 3264u, bin ? 1224u : 2448u, 1760u, 2500u, 264000000u};
 }
-constexpr unsigned chipId(Sensor s) { return s == Sensor::rear ? 0xc658 : 0xd154; }
+constexpr uint16_t chipIdReg(Sensor s) {
+    if (s == Sensor::rear) return rearIsOv13b10() ? 0x300au : 0x3107u;
+    return frontIsGc08a8() ? 0x03f0u : 0x3107u;
+}
+constexpr unsigned chipIdBytes(Sensor s) {
+    return (s == Sensor::rear && rearIsOv13b10()) ? 3u : 2u;
+}
+constexpr uint32_t chipId(Sensor s) {
+    if (s == Sensor::rear) return rearIsOv13b10() ? 0x560d42u : 0xc658u;
+    return frontIsGc08a8() ? 0x08a8u : 0xd154u;
+}
 constexpr unsigned phyTimerRcg(unsigned phy) { return 0x10004 + 0x20 * phy; }
 constexpr unsigned phyTimerBranch(unsigned phy) { return phyTimerRcg(phy) + 0x18; }
 constexpr unsigned phyBranch(unsigned phy) { return phyTimerRcg(phy) + 0x1c; }
@@ -39,6 +63,10 @@ template<class Ops> class SmartSens {
     }
     template<size_t N> bool table(const Register (&entries)[N]) {
         for (const auto &r : entries) if (!io.write(board.address, r.address, 1, r.value)) return false;
+        return true;
+    }
+    template<size_t N> bool tableGc08a8(const eldengc08a8::Reg8 (&entries)[N]) {
+        for (const auto &r : entries) if (!io.write(board.address, r.reg, 1, r.val)) return false;
         return true;
     }
 public:
@@ -65,12 +93,26 @@ public:
         if (!io.reset(board, true)) { powerOff(); return false; }
         io.delay(12000);
         uint32_t id = 0;
-        if (!io.read(board.address, 0x3107, 2, id) || id != chipId(sensor)) { powerOff(); return false; }
+        if (!io.read(board.address, chipIdReg(sensor), chipIdBytes(sensor), id) || id != chipId(sensor)) { powerOff(); return false; }
         powered = true;
         return true;
     }
     bool controls(unsigned exposure, unsigned gain) {
         const Mode m = mode(sensor, true);
+        if (sensor == Sensor::rear && rearIsOv13b10()) {
+            if (!powered || exposure < 4u || exposure > m.vts - 8u || gain < 1024u || gain > 16384u) return false;
+            // Convert Q10 (1024 = 1x) to OV13B10 0x3508 Q8 (0x0100 = 1x .. 0x0f80 = 15.5x, LSB 0 per Linux ctrl->val << 1).
+            unsigned regGain = (gain >> 2) & ~1u;
+            if (regGain < 0x0100u) regGain = 0x0100u;
+            if (regGain > 0x0f80u) regGain = 0x0f80u;
+            return io.write(board.address, 0x3500u, 3, exposure) &&
+                   io.write(board.address, 0x3508u, 2, regGain);
+        }
+        if (sensor == Sensor::front && frontIsGc08a8()) {
+            if (!powered || exposure < 4u || exposure > m.vts - 16u || gain < 1024u || gain > 16384u) return false;
+            return io.write(board.address, 0x0202u, 2, exposure) &&
+                   io.write(board.address, 0x0204u, 2, gain);
+        }
         const unsigned margin = sensor == Sensor::rear ? 5 : 4;
         if (!powered || exposure < (sensor == Sensor::rear ? 4u : 2u) || exposure > m.vts - margin ||
             (sensor == Sensor::rear && (exposure & 1)) || gain < 1024 || gain > 16384) return false;
@@ -81,10 +123,25 @@ public:
                io.write(board.address, sensor == Sensor::rear ? 0x3e09u : 0x3e08u, 1, coarse[stage]) &&
                io.write(board.address, 0x3e07, 1, (gain >> stage) >> 3);
     }
-    // Native BGGR output (CameraLease.h kSensorBayer); user-space ISP rotates the finished image by 180 degrees.
     bool configure(bool bin = true) {
         if (!powered || streaming) return false;
         configured = false;
+        if (sensor == Sensor::rear && rearIsOv13b10()) {
+            if (!io.write(board.address, 0x0103u, 1, 1u)) return false;
+            io.delay(11000);
+            const Mode m = mode(sensor, bin);
+            const bool ok = table(ov13b10_init_1120mbps) &&
+                            (bin ? table(ov13b10_mode_2104x1560) : table(ov13b10_mode_4208x3120)) &&
+                            io.write(board.address, 0x380eu, 2, m.vts);
+            configured = ok && controls(1000, 1024);
+            return configured;
+        }
+        if (sensor == Sensor::front && frontIsGc08a8()) {
+            const bool ok = tableGc08a8(eldengc08a8::kGc08a8InitRegs) &&
+                            tableGc08a8(eldengc08a8::kGc08a8Mode3264x2448Regs);
+            configured = ok && controls(1000, 1024);
+            return configured;
+        }
         if (!io.write(board.address, 0x0103, 1, 1)) return false;
         io.delay(11000);
         bool ok = sensor == Sensor::rear ? table(sc1300cs_mode) : table(sc820cs_mode);

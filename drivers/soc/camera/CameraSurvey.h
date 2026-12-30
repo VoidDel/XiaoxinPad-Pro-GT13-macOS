@@ -474,6 +474,9 @@ inline const char *sensorRefusal(const Survey &s, Sensor which, const BusChoice 
                                                                                        : "the MCLK controller was not read (its GCC AHB is off)";
   if (branchEnabled(s.mclk.branch[f.mclk]) || branchRunning(s.mclk.branch[f.mclk])) return "its MCLK branch is already on";
   if (!rear && pinDrivenHigh(s.pins[kPinFrontReset].cfg, s.pins[kPinFrontReset].io)) return "sensor reset already released";
+#if ERHAI_CAMERA_REAR_RESET_PPID == 0u && ERHAI_CAMERA_REAR_RESET_GPIO != 0u
+  if (rear && pinDrivenHigh(s.pins[kPinRearReset].cfg, s.pins[kPinRearReset].io)) return "sensor reset already released";
+#endif
   const unsigned first = rear ? kRailRearVddd : kRailFrontVddio, count = 3;
   for (unsigned i = first; i < first + count; ++i)
     if (const char *why = railRefusal(s, i, bus.blind)) return why;
