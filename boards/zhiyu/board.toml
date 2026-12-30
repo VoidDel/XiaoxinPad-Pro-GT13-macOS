@@ -366,6 +366,8 @@ rx_uid = 4
 manufacturer = 0x0217
 part = 0x010e
 tx_dout_ports = 1
+# Master DP2 (0x1224, SWR_MIC0..3) at 2.4 MHz PDM (interval=1, ADC_DEFAULT mode),
+# live-verified on TB378FC macOS with WCD9390 AMIC1->ADC1->DEC0 and AMIC4->ADC3->DEC1.
 tx_port_mapping = [2, 2, 3, 4]
 tx_sample_interval = [0, 1, 1, 3, 3]
 tx_offset1 = [0, 0, 0, 1, 1]
@@ -437,10 +439,10 @@ fcc_ma = [
 ]
 
 [thermal]
-# Verified against TB378FC stock-runtime-fdt.dts vadc@9000.
+# Verified against TB378FC stock-runtime-fdt.dts vadc@9000 (pmih0108 SID 7).
 connectors = [
-    { name = "usb-connector", label = "pmih0104_usb1_conn_therm", reg = 0x747, gen = 4, decimation = 1360, settle_us = 200 },
-    { name = "battery-connector", label = "pmih0104_batt_pack_therm", reg = 0x744, gen = 4, decimation = 1360, settle_us = 200 },
+    { name = "usb-connector", label = "pmih0108_usb1_conn_therm", reg = 0x747, gen = 4, decimation = 1360, settle_us = 200 },
+    { name = "battery-connector", label = "pmih0108_batt_pack_therm", reg = 0x744, gen = 4, decimation = 1360, settle_us = 200 },
 ]
 
 [desktop]

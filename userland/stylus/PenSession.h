@@ -42,7 +42,10 @@ typedef struct {
 
 // An undocked pen advertises its name and nothing else, so names choose what to connect to; kPenService then decides.
 static inline bool penIsCandidate(const char *name) {
-    static const char *const known[] = {"OnePlus Pencil", "OnePlus Stylo", "OnePlus Pad Go 2 Stylo", "OPPO Pencil", "realme Pencil"};
+    static const char *const known[] = {
+        "OnePlus Pencil", "OnePlus Stylo", "OnePlus Pad Go 2 Stylo", "OPPO Pencil", "realme Pencil",
+        "Lenovo Tab Pen", "Lenovo Precision Pen", "AP501", "Xiaoxin Stylus",
+    };
     for (unsigned i = 0; name && i < sizeof(known) / sizeof(known[0]); ++i)
         if (!strncasecmp(name, known[i], strlen(known[i]))) return true;
     return false;

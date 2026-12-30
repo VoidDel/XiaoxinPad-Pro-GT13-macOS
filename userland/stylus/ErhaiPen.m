@@ -5,6 +5,7 @@
 #import <CoreBluetooth/CoreBluetooth.h>
 #include <IOKit/IOKitLib.h>
 #include "PenSession.h"
+#include "Sm8750BoardServices.h"
 
 // Bluetooth Core 5.4, Vol 3, Part C, Appendix A: scan_fast_period, the window of a scan the user started.
 static const NSTimeInterval kScanSeconds = 30.72;
@@ -58,9 +59,11 @@ static void chargerMessage(void *pen, io_service_t service, natural_t type, void
     (void)note;
     stage = @"no pen yet";
     charger = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("ErhaiPenCharger"));
-    IONotificationPortRef port = IONotificationPortCreate(kIOMainPortDefault);
-    IONotificationPortSetDispatchQueue(port, dispatch_get_main_queue());
-    IOServiceAddInterestNotification(port, charger, kIOGeneralInterest, chargerMessage, (__bridge void *)self, &interest);
+    if (charger) {
+        IONotificationPortRef port = IONotificationPortCreate(kIOMainPortDefault);
+        IONotificationPortSetDispatchQueue(port, dispatch_get_main_queue());
+        IOServiceAddInterestNotification(port, charger, kIOGeneralInterest, chargerMessage, (__bridge void *)self, &interest);
+    }
     [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:nil
                                                             usingBlock:^(NSNotification *n) { (void)n; [self send:penActivate(&self->session)]; }];
     [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskTabletProximity handler:^(NSEvent *event) {
@@ -97,16 +100,20 @@ static void chargerMessage(void *pen, io_service_t service, natural_t type, void
 - (void)send:(PenFrames)out {
     NSNumber *choice = [NSUserDefaults.standardUserDefaults objectForKey:@"ScanType"];
     const int type = penScanType(session.docked, choice ? choice.intValue : -1, session.type);
-    io_service_t touch = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("ErhaiTouchHID"));
-    IORegistryEntrySetCFProperty(touch, CFSTR("ErhaiPenType"), (__bridge CFNumberRef)@(type));
-    IORegistryEntrySetCFProperty(touch, CFSTR("ErhaiPenInUse"), penInUse(&session, type) ? kCFBooleanTrue : kCFBooleanFalse);
-    IOObjectRelease(touch);
+    io_service_t touch = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching(SM8750_TOUCH_SERVICE));
+    if (!touch) touch = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("ErhaiTouchHID"));
+    if (touch) {
+        IORegistryEntrySetCFProperty(touch, CFSTR("ErhaiPenType"), (__bridge CFNumberRef)@(type));
+        IORegistryEntrySetCFProperty(touch, CFSTR("ErhaiPenInUse"), penInUse(&session, type) ? kCFBooleanTrue : kCFBooleanFalse);
+        IOObjectRelease(touch);
+    }
     for (unsigned i = 0; i < out.count; ++i)
         [peer writeValue:[NSData dataWithBytes:out.frame[i].bytes length:out.frame[i].size]
             forCharacteristic:commands type:CBCharacteristicWriteWithResponse];
 }
 
 - (void)dockChanged {
+    if (!charger) return;
     NSDictionary *state = CFBridgingRelease(IORegistryEntryCreateCFProperty(charger, CFSTR("PenCharger"), NULL, 0));
     const bool docked = [state[@"Attached"] boolValue];
     if (docked == session.docked) return;

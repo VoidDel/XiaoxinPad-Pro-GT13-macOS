@@ -78,7 +78,7 @@ inline ProbeCycleResult probeOnce(Ops &ops) {
 
     uint8_t onEn = 0xffu;
     if (!ops.setRails(true, &onEn)) {
-        r.step = "wl2868c_on";
+        r.step = "rails_on";
         r.onEnable = onEn;
         // setRails(true) already powers off on failure; read off state cleanly.
         r.offEnable = onEn;

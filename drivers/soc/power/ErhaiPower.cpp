@@ -7,6 +7,7 @@
 #include "UsbcObservation.h"
 #include "UsbcPan.h"
 #include "ChargeModel.h"
+#include "ZhiyuChargeLimit.h"
 #include "OtgSource.h"
 #include "ChargeControls.h"
 #include "AppleSMCBridge.h"
@@ -299,10 +300,16 @@ struct Session {
     Sm8750ChargeContract contract;
     UsbcPan port;
     ChargeModel model;             // last: reset() clears what is before it
+    zhiyucharge::ChargeLimitController zhiyuLimit;
+    bool zhiyuAppliedValid, zhiyuTouched;
+    uint32_t zhiyuAppliedUa;
+    uint64_t zhiyuRetryAt;
 };
 static Session session;
 static OtgSource otg;
+#if !ERHAI_BATTERY_LAYOUT_LENOVO
 constexpr uint32_t kOtgTag = LeverCount + 1;   // charge() tags its writes with the lever, from 1
+#endif
 static bool usbDecided;            // the model has decided on the USB fields: its online stands for the source
 
 static void flag(const char *key, bool value) {
@@ -317,8 +324,14 @@ static Facts facts(uint64_t now);
 static void reset(uint32_t epoch, uint32_t pd, bool ready) {
     // A new charger service generation cleared the firmware's own state; a
     // rebuilt channel only lost the replies in flight.
-    if (pd != session.pd) session.model.firmwareReset();
-    else session.model.transportReset();
+    if (pd != session.pd) {
+        session.model.firmwareReset();
+        session.zhiyuTouched = false;
+    } else {
+        session.model.transportReset();
+    }
+    session.zhiyuAppliedValid = false;
+    session.zhiyuRetryAt = 0;
     otg.reset(pd != session.pd);
     bzero(&session, offsetof(Session, model));
     relinkAt = 0;
@@ -328,7 +341,7 @@ static void reset(uint32_t epoch, uint32_t pd, bool ready) {
     if (gaugeAddress) session.battery.external |= gaugeAuthFields();
     gaugeAuth.publish(session.battery);
     sm8750_contract_init(&session.contract);
-    sm8750_contract_allow_firmware_pdos(&session.contract, 1);
+    sm8750_contract_allow_firmware_pdos(&session.contract, !ERHAI_BATTERY_LAYOUT_LENOVO);
     sm8750_contract_link(&session.contract, ready);
     session.contract.connector = ERHAI_UCSI_CONNECTOR;
     session.port.enable = ready;
@@ -526,16 +539,19 @@ static Facts facts(uint64_t now) {
     if (has(PbmCycles) && v[PbmCycles] >= 0) { s.cycles = v[PbmCycles]; s.cyclesKnown = true; }
     if (has(PbmAuth) && has(PbmHmac)) { s.auth = v[PbmAuth]; s.hmac = v[PbmHmac]; s.authKnown = true; }
     // qcom_battmgr_buck_read: no voltage, an impossible capacity or the
-    // firmware's invalid current is no sample.
+    // firmware's invalid current is no sample. Standard QTI (Lenovo TB378FC)
+    // firmware does not expose OPLUS battery auth/HMAC properties (30/40).
+    const bool cyclesOk = ERHAI_BATTERY_LAYOUT_LENOVO ? true : s.cyclesKnown;
+    const bool authOk = ERHAI_BATTERY_LAYOUT_LENOVO ? true : s.authKnown;
     f.battery.known = has(PbmVoltage) && has(PbmCurrent) && has(PbmTemperature) && has(PbmCapacity) &&
-        s.cyclesKnown && s.authKnown &&
+        cyclesOk && authOk &&
         v[PbmVoltage] > 0 && v[PbmCapacity] >= 0 && v[PbmCapacity] <= 10000 && v[PbmCurrent] != INT32_MIN;
     f.battery.mv = v[PbmVoltage] / 1000;
     f.battery.ma = -v[PbmCurrent] / 1000;            // the firmware reports discharge positive
     f.battery.temp = v[PbmTemperature] / 10;         // 0.01 C
     f.battery.capacity = uint32_t(v[PbmCapacity]);
     f.battery.cycles = s.cycles;
-    f.battery.qualified = s.auth == 1 && s.hmac == 1;
+    f.battery.qualified = ERHAI_BATTERY_LAYOUT_LENOVO ? true : (s.auth == 1 && s.hmac == 1);
     f.battery.enableKnown = has(PbmChargeEnable); f.battery.enable = uint32_t(v[PbmChargeEnable]);
     f.battery.fccKnown = has(PbmChargeLimit); f.battery.fccUA = uint32_t(v[PbmChargeLimit]);
     f.battery.fccMaxKnown = has(PbmChargeLimitMax) && v[PbmChargeLimitMax] > 0;
@@ -579,6 +595,7 @@ static void applied(OSDictionary *d, const char *key, Lever lever) {
     if (!a.known) return;
     if (OSNumber *n = OSNumber::withNumber(a.value, 32)) { d->setObject(key, n); n->release(); }
 }
+#if !ERHAI_BATTERY_LAYOUT_LENOVO
 static void publishLastCharge(const ChargeSummary &c) {
     // Eight hex digits and a separator per PDO, within one serial console line.
     constexpr unsigned width = sizeof("00000000,") - 1;
@@ -608,6 +625,7 @@ static void publishLastCharge(const ChargeSummary &c) {
     if (data) data->release();
     d->release();
 }
+#endif
 static void telemetry(uint64_t clock) {
     const ChargeModel &m = session.model;
     OSDictionary *d = OSDictionary::withCapacity(32);
@@ -664,6 +682,7 @@ static void keepAwake(bool want) {
     else { root->releasePMAssertion(awake); awake = 0; }
 }
 
+#if !ERHAI_BATTERY_LAYOUT_LENOVO
 static void publishOtg() {
     if (!otg.changed) return;
     otg.changed = false;
@@ -682,14 +701,19 @@ static void publishOtg() {
     runtime.service->setProperty("OTGLog", lines);
     lines->release();
 }
+#endif
 // The firmware's VBUS commands, ahead of charge(): each write goes out as soon as the request in flight is answered.
 static void supplyPort(uint64_t now) {
+#if ERHAI_BATTERY_LAYOUT_LENOVO
+    (void)now;
+#else
     PbmState &b = session.battery;
     if (otg.inFlight && b.last_set_done != session.setDone && b.last_set.tag == kOtgTag) otg.answered(b.last_set_result, now);
     const PumpRoute &r = session.model.supply.pump;
     const OtgSource::Step step = otg.due(!r.open && !r.closing, now);
     if (step && !pagani_bm_set(&b, PBM_OP_USB_SET, OtgSource::property(step), otg.value(step), kOtgTag)) otg.sent(step, now);
     publishOtg();
+#endif
 }
 
 /* One decision per finished battery manager cycle, never with a write in
@@ -698,6 +722,62 @@ static void charge(uint64_t now) {
     Session &s = session;
     PbmState &b = s.battery;
     ChargeModel &m = s.model;
+#if ERHAI_BATTERY_LAYOUT_LENOVO
+    if (b.last_set_done != s.setDone) {
+        s.setDone = b.last_set_done;
+        const PbmSet &w = b.last_set;
+        if (w.tag == Fcc + 1u && w.opcode == PBM_OP_BATTERY_SET && w.property == PbmPropChargeControlLimit) {
+            m.last = {true, Fcc, w.value};
+            m.lastResult = b.last_set_result;
+            if (!b.last_set_result) {
+                s.zhiyuAppliedValid = true;
+                s.zhiyuAppliedUa = w.value;
+                m.levers.applied[Fcc] = {true, w.value};
+                if (w.value == s.zhiyuLimit.restoreLimitUa) s.zhiyuTouched = false;
+            } else {
+                s.zhiyuAppliedValid = false;
+                s.zhiyuRetryAt = now + Levers::retryMs;
+            }
+        }
+        s.decideAfter = b.cycles_done + (b.refresh_wanted ? 2 : 1);
+    }
+    if (b.queued || b.set_in_flight || b.cycles_done == s.decided || b.cycles_done < s.decideAfter) return;
+    s.decided = b.cycles_done;
+    const Facts f = facts(now);
+    if (f.usb.known) {
+        usbDecided = true;
+        m.online = f.usb.online;
+        s.stopped = f.stop;
+    }
+    if (f.battery.known) {
+        if (f.battery.fccKnown) s.zhiyuLimit.observeFirmwareLimit(f.battery.fccUA);
+        if (f.battery.fccMaxKnown) s.zhiyuLimit.observeFirmwareLimit(f.battery.fccMaxUA);
+        const uint32_t socPct = (f.battery.capacity + 50u) / 100u;
+        uint32_t targetUa = s.zhiyuLimit.evaluatePercent(f.limit, socPct, f.battery.temp, m.online, f.stop);
+        if (f.inputSuspend && !f.stop && m.online) {
+            targetUa = zhiyucharge::kBypassChargeUa;
+            s.zhiyuLimit.chargingPaused = true;
+        }
+        m.held = s.zhiyuLimit.chargingPaused;
+        m.bypassActive = s.zhiyuLimit.chargingPaused && m.online;
+        if (s.zhiyuAppliedValid && f.battery.fccKnown &&
+            s.zhiyuAppliedUa == zhiyucharge::kBypassChargeUa &&
+            f.battery.fccUA != zhiyucharge::kBypassChargeUa && now >= s.zhiyuRetryAt) {
+            s.zhiyuAppliedValid = false;
+        }
+        const bool wantWrite = (targetUa != s.zhiyuLimit.restoreLimitUa || s.zhiyuTouched) &&
+            (!s.zhiyuAppliedValid || s.zhiyuAppliedUa != targetUa) && now >= s.zhiyuRetryAt;
+        if (wantWrite) {
+            if (!pagani_bm_set(&b, PBM_OP_BATTERY_SET, PbmPropChargeControlLimit, targetUa, Fcc + 1u)) {
+                s.zhiyuTouched = true;
+            } else {
+                s.zhiyuRetryAt = now + Levers::retryMs;
+            }
+        }
+    }
+    keepAwake(false);
+    telemetry(now);
+#else
     if (b.last_set_done != s.setDone) {
         s.setDone = b.last_set_done;
         const PbmSet &w = b.last_set;
@@ -721,6 +801,7 @@ static void charge(uint64_t now) {
     keepAwake(!f.stop && !f.inputSuspend && m.online && !m.computerPort(f) && !m.full() && !m.held);
     if (wasOnline && !m.online) publishLastCharge(m.lastCharge);
     telemetry(now);
+#endif
 }
 
 static void authenticateGauge() {
@@ -817,8 +898,8 @@ static void pump(uint64_t now) {
     charge(now);
     if (completed) sample(now);
     /* If UCSI lacks GET_PDOS, read the board's source objects between two
-     * agreeing connector-status replies. Keep the battery owner serialized. */
-    bool verify = c.stage == Sm8750ContractVerify && !c.wire && !c.in_flight && !(c.features & 16u);
+     * agreeing connector-status replies (OPLUS firmware only). Keep the battery owner serialized. */
+    bool verify = !ERHAI_BATTERY_LAYOUT_LENOVO && c.stage == Sm8750ContractVerify && !c.wire && !c.in_flight && !(c.features & 16u);
     if (!verify) s.attemptedPdos = false;
     if (verify && !s.attemptedPdos && !pagani_bm_busy(&b)) {
         pbat_put32(bytes, PBM_OWNER); pbat_put32(bytes+4, PBM_TYPE_REQUEST);
@@ -1017,6 +1098,7 @@ static void worker(void *, wait_result_t) {
             if (const uint64_t slept = sleptMs()) {
                 woke = true;
                 session.model.wake(slept);
+                session.zhiyuAppliedValid = false;
                 Sm8750ChargeContract &c = session.contract;
                 if (ready && c.quarantined) {
                     sm8750_contract_link(&c, true);

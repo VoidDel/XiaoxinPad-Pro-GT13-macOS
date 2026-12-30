@@ -169,8 +169,8 @@ public:
         chargeReason(erhaipower::notChargingReason(p, view));
         setAtWarnLevel(r.warn);
         setAtCriticalLevel(r.critical);
-        OSString *device = OSString::withCString("oplus-battmgr");
-        OSString *manufacturer = OSString::withCString("OnePlus");
+        OSString *device = OSString::withCString(ERHAI_BATTERY_DEVICE_NAME);
+        OSString *manufacturer = OSString::withCString(ERHAI_BATTERY_MANUFACTURER);
         property("DeviceName", device); property("Manufacturer", manufacturer);
         if (packSerial) property("Serial", packSerial);
         OSSafeReleaseNULL(device); OSSafeReleaseNULL(manufacturer);

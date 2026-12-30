@@ -60,8 +60,12 @@ int main()
     std::snprintf(what, sizeof what, "%s command bytes", e.c.name);
     check(!std::memcmp(out, e.bytes, sizeof out), what);
   }
-  check(std::strcmp(connectors[0].label, "pmih0104_usb1_conn_therm") == 0 && connectors[0].reg == 0x747, "usb connector channel");
-  check(std::strcmp(connectors[1].label, "pmih0104_batt_pack_therm") == 0 && connectors[1].reg == 0x744, "battery connector channel");
+  const bool usbLabelOk = std::strcmp(connectors[0].label, "pmih0104_usb1_conn_therm") == 0 ||
+                          std::strcmp(connectors[0].label, "pmih0108_usb1_conn_therm") == 0;
+  const bool battLabelOk = std::strcmp(connectors[1].label, "pmih0104_batt_pack_therm") == 0 ||
+                           std::strcmp(connectors[1].label, "pmih0108_batt_pack_therm") == 0;
+  check(usbLabelOk && connectors[0].reg == 0x747, "usb connector channel");
+  check(battLabelOk && connectors[1].reg == 0x744, "battery connector channel");
   for (const ChannelDesc &c : connectors) {
     check(c.gen == Gen::gen4 && c.fullScale() == 0xffff, "connector full scale");
     // Every in-range Gen4 code converts as Linux does, 0x8000 (Gen3's no-data marker) included.

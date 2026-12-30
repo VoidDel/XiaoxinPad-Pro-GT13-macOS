@@ -919,9 +919,9 @@ extern "C" int erhai_audio_devices_attach_mask(const Sm8750PcmTransport *transpo
     }
     if (gTransport != transport) return -1;
     if ((mask & 1) && !(gPublishedDirections & 1) &&
-        publishDevice({transport, false, false, "sm8750-audio-out", "Speaker", "Speaker", "OnePlus"})) gPublishedDirections |= 1;
+        publishDevice({transport, false, false, "sm8750-audio-out", "Speaker", "Speaker", erhai_frontend::manufacturer})) gPublishedDirections |= 1;
     if ((mask & 2) && !(gPublishedDirections & 2) &&
-        publishDevice({transport, true, false, "sm8750-audio-in", "Mic", "Mic", "OnePlus"})) gPublishedDirections |= 2;
+        publishDevice({transport, true, false, "sm8750-audio-in", "Mic", "Mic", erhai_frontend::manufacturer})) gPublishedDirections |= 2;
     if (gPublishedDirections) gStage = 4;
     return int(gPublishedDirections);
 }

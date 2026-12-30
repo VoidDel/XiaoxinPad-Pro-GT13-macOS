@@ -226,7 +226,17 @@ int captureHardwareOn(void *owner) {
     if (!enableDecimators()) return fail(s,"LPASS decimator readback failed");
     online=true;
     s->setProperty("CaptureHardwareStarts",++starts,32);
-    s->setProperty("CaptureHardwarePhase","ADC1/ADC4 and DEC0/DEC1 active");
+    char phase[64];
+    constexpr unsigned pathCount = sizeof(micboard::paths) / sizeof(micboard::paths[0]);
+    if (pathCount >= 2) {
+        snprintf(phase, sizeof(phase), "ADC%u/ADC%u and DEC%u/DEC%u active",
+                 micboard::paths[0].adc, micboard::paths[1].adc,
+                 micboard::paths[0].dec, micboard::paths[1].dec);
+    } else {
+        snprintf(phase, sizeof(phase), "ADC%u and DEC%u active",
+                 micboard::paths[0].adc, micboard::paths[0].dec);
+    }
+    s->setProperty("CaptureHardwarePhase", phase);
     return 0;
 }
 int captureHardwareOff(void *owner) {

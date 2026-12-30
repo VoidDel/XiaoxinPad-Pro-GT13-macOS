@@ -12,7 +12,7 @@ IOReturn Sm8750TouchScreen::newReportDescriptor(IOMemoryDescriptor **d) const {
     return *d ? kIOReturnSuccess : kIOReturnNoMemory;
 }
 OSString *Sm8750TouchScreen::newTransportString() const { return OSString::withCString("SPI"); }
-OSString *Sm8750TouchScreen::newManufacturerString() const { return OSString::withCString("OnePlus"); }
+OSString *Sm8750TouchScreen::newManufacturerString() const { return OSString::withCString(sm8750touchboard::manufacturer); }
 OSString *Sm8750TouchScreen::newProductString() const { return OSString::withCString(product); }
 OSString *Sm8750TouchScreen::newSerialNumberString() const { return OSString::withCString(serial); }
 OSNumber *Sm8750TouchScreen::newVendorIDNumber() const { return OSNumber::withNumber(kScreenVendorId, 32); }

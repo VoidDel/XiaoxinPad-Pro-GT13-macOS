@@ -273,6 +273,7 @@ class ErhaiTouchHID : public IOService {
     uint64_t spiReadCount = 0, spiReadTotalUs = 0;
     uint32_t spiReadMaxUs = 0;
     uint64_t penFrames = 0;
+    uint64_t lastPenBoostMs = 0;
     uint32_t penReleases = 0, penIdFrames = 0, penBadChecksums = 0;
 
     // Native multi-touch screen and dev-only injection
@@ -312,10 +313,14 @@ class ErhaiTouchHID : public IOService {
     }
     void movePen(const erhaitouch::stylus::PenSample &sensor){
         if(!penRange.near)penAngle=__atomic_load_n(&rotation.requested,__ATOMIC_RELAXED);
-        penRange.frame(nowMs());
+        const uint64_t now = nowMs();
+        penRange.frame(now);
         __atomic_add_fetch(&penFrames,1u,__ATOMIC_RELAXED);
         if(!pen)return;
-        sm8750_cpu_input_boost();sm8750_gpu_input_boost();sm8750_display_input();
+        if(erhaitouch::stylus::shouldBoostPen(sensor) && now - lastPenBoostMs >= 50u){
+            lastPenBoostMs = now;
+            sm8750_cpu_input_boost();sm8750_gpu_input_boost();sm8750_display_input();
+        }
         penTracker.frame(erhaitouch::stylus::mapPen(sensor,penAngle),penRange.lastMs,pen->doubleClickMs(),
                          [this](const erhaitouch::stylus::PenEvent &e){pen->post(e);});
     }

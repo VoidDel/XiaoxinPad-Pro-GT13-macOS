@@ -41,6 +41,20 @@ int main() {
     ctl.mode = ChargeMode::PureBypass;
     assert(ctl.evaluate(60u, 300, true, true) == 9400000u);
 
+    // Arbitrary macOS charge limit percentage (e.g. 80% with 5% hysteresis, 0/100 unlimited)
+    ctl = ChargeLimitController{};
+    assert(ctl.evaluatePercent(0u, 90u, 300, true, false) == 9400000u && !ctl.chargingPaused);
+    assert(ctl.evaluatePercent(100u, 100u, 300, true, false) == 9400000u && !ctl.chargingPaused);
+    assert(ctl.evaluatePercent(80u, 79u, 300, true, false) == 9400000u && !ctl.chargingPaused);
+    assert(ctl.evaluatePercent(80u, 80u, 300, true, false) == 0u && ctl.chargingPaused);
+    assert(ctl.evaluatePercent(80u, 76u, 300, true, false) == 0u && ctl.chargingPaused);
+    assert(ctl.evaluatePercent(80u, 75u, 300, true, false) == 9400000u && !ctl.chargingPaused);
+    // Low-battery override & shutdown restore
+    assert(ctl.evaluatePercent(60u, 60u, 300, true, false) == 0u && ctl.chargingPaused);
+    assert(ctl.evaluatePercent(60u, 10u, 300, true, false) == 9400000u && !ctl.chargingPaused);
+    assert(ctl.evaluatePercent(60u, 60u, 300, true, false) == 0u && ctl.chargingPaused);
+    assert(ctl.evaluatePercent(60u, 60u, 300, true, true) == 9400000u && !ctl.chargingPaused);
+
     printf("PASS: zhiyu_charge_limit\n");
     return 0;
 }

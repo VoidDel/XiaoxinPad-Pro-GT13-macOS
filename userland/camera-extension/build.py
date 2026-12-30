@@ -20,7 +20,9 @@ EXEC_NAME = 'ErhaiCameraExtension'
 def build(work):
     source = Path(__file__).resolve().parent
     driver = source.parents[1] / 'drivers/soc/camera'
-    cam_cfg = runpy.run_path(str(source.parents[1] / 'tools/board.py'))['CONFIG'].get('camera', {})
+    board_cfg = runpy.run_path(str(source.parents[1] / 'tools/board.py'))['CONFIG']
+    cam_cfg = board_cfg.get('camera', {})
+    product_name = board_cfg.get('adt', {}).get('product', {}).get('string', {}).get('product-name', 'OnePlus Pad 2 Pro')
     rear_rot180 = int(cam_cfg.get('rear_isp_rotate180', 1))
     front_rot180 = int(cam_cfg.get('front_isp_rotate180', 1))
     use_shading = int(cam_cfg.get('use_erhai_shading', 1))
@@ -33,6 +35,7 @@ def build(work):
              f'-DERHAI_ISP_REAR_ROTATE180={rear_rot180}',
              f'-DERHAI_ISP_FRONT_ROTATE180={front_rot180}',
              f'-DERHAI_ISP_USE_ERHAI_SHADING={use_shading}',
+             f'-DERHAI_CAMERA_DEVICE_MODEL="{product_name}"',
              '-I', str(source), '-I', str(driver)]
     subprocess.run([cc, *flags, '-c', str(source / 'ErhaiCameraExtension.m'), '-o', str(obj)], check=True)
 
@@ -62,7 +65,7 @@ def build(work):
         'CFBundlePackageType': 'SYSX',
         'CFBundleSupportedPlatforms': ['MacOSX'],
         'LSMinimumSystemVersion': '14.0',
-        'NSSystemExtensionUsageDescription': 'Provides the built-in front and back cameras on OnePlus Pad 2 Pro.',
+        'NSSystemExtensionUsageDescription': f'Provides the built-in front and back cameras on {product_name}.',
         'CMIOExtension': {
             'CMIOExtensionMachServiceName': BUNDLE_ID,
         },

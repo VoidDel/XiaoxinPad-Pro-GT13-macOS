@@ -768,8 +768,12 @@ bool panelWake()
 
 void panelStart()
 {
-  gPanelOptions.lowPower = !gA.panelHs;
+  gPanelOptions.lowPower = !(gA.panelHs || kPanelOffHs);
   gPanelOptions.engines = gA.panelEngines != 0;
+  gPanelOptions.displayOffMs = kPanelDisplayOffMs;
+  gPanelOptions.sleepInMs = kPanelSleepInMs;
+  gPanelOptions.sleepOutMs = kPanelSleepOutMs;
+  gPanelOptions.displayOnMs = kPanelDisplayOnMs;
   gPanelOptions.videoOnly = gA.panelVideoOnly;
   for (unsigned l = 0; l < 2; ++l) {
     const uint32_t trig = gIo.rd(dsiReg(l, kDsiTrigCtrl));

@@ -8,6 +8,7 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 #include "PenSession.h"
+#include "Sm8750BoardServices.h"
 
 #define APP CFSTR("org.erhai.pen")
 
@@ -34,6 +35,7 @@ static int preference(CFStringRef key, int missing) {
 
 static bool docked(void) {
     io_service_t charger = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("ErhaiPenCharger"));
+    if (!charger) return false;
     CFDictionaryRef state = IORegistryEntryCreateCFProperty(charger, CFSTR("PenCharger"), NULL, 0);
     const bool attached = state && number(CFDictionaryGetValue(state, CFSTR("Attached")), 0) == 1;
     if (state) CFRelease(state);
@@ -104,7 +106,8 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Usage: erhai-pen status|on [1-6]|off\n");
         return 2;
     }
-    io_service_t touch = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("ErhaiTouchHID"));
+    io_service_t touch = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching(SM8750_TOUCH_SERVICE));
+    if (!touch) touch = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("ErhaiTouchHID"));
     if (!touch) {
         fprintf(stderr, "Touch controller unavailable\n");
         return 1;

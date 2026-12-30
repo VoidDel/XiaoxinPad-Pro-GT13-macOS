@@ -23,9 +23,10 @@ def build(work):
     shutil.rmtree(app, ignore_errors=True)
     binary = app / 'Contents/MacOS/ErhaiPen'
     binary.parent.mkdir(parents=True)
+    include = source.parents[1] / 'drivers/common/include'
     obj = work / 'ErhaiPen.o'
     subprocess.run([cc, '-target', 'arm64e-apple-macos14.0', '-isysroot', sdk, '-Wall', '-Wextra', '-Werror', '-O2',
-                    '-fobjc-arc', '-fblocks', '-c', source / 'ErhaiPen.m', '-o', obj], check=True)
+                    '-fobjc-arc', '-fblocks', '-I', str(include), '-c', source / 'ErhaiPen.m', '-o', obj], check=True)
     subprocess.run([ld, '-arch', 'arm64e', '-platform_version', 'macos', '14.0', '26.1', '-syslibroot', sdk, '-o', binary, obj,
                     *(v for f in ('AppKit', 'CoreBluetooth', 'CoreFoundation', 'CoreGraphics', 'Foundation', 'IOKit')
                       for v in ('-framework', f)), '-lobjc', '-lSystem'], check=True)

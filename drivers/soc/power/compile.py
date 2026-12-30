@@ -33,13 +33,18 @@ def write_board_header(board_toml, output):
     if gauge and len(gauge['pins']) != 2:
         raise ValueError('[power.gauge] pins must be SDA and SCL')
     stock_limit_ua = int(board.get('stock_charge_limit_ua', 9400000))
+    is_lenovo = layout == "lenovo-zhiyu"
+    device_name = board.get('device_name', 'qcom-battmgr' if is_lenovo else 'oplus-battmgr')
+    manufacturer = board.get('manufacturer', 'Lenovo' if is_lenovo else 'OnePlus')
     output.write_text('\n'.join([
         '// SPDX-License-Identifier: BSD-2-Clause-Patent',
         '// Generated from board.toml [power].',
         '#pragma once',
         '#include "ChargeBoard.h"',
-        f'#define ERHAI_BATTERY_LAYOUT_LENOVO {int(layout == "lenovo-zhiyu")}',
+        f'#define ERHAI_BATTERY_LAYOUT_LENOVO {int(is_lenovo)}',
         f'#define ZHIYU_STOCK_CHARGE_LIMIT_UA {stock_limit_ua}u',
+        f'#define ERHAI_BATTERY_DEVICE_NAME {json.dumps(device_name)}',
+        f'#define ERHAI_BATTERY_MANUFACTURER {json.dumps(manufacturer)}',
         f'#define ERHAI_PMIC_CHANNEL {json.dumps(board["glink_channel"])}',
         f'#define ERHAI_UCSI_CONNECTOR {board["ucsi_connector"]}',
         f'#define ERHAI_FIXED_PD_MV {board["fixed_pd_mv"]}',

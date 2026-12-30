@@ -103,7 +103,7 @@ def check_generators(out: Path):
         (['drivers/soc/power/compile.py', '--header', BOARD_TOML, out / 'ErhaiPowerBoard.h'], 'ZHIYU_STOCK_CHARGE_LIMIT_UA 9400000u'),
         (['drivers/soc/wifi/board-header.py', BOARD_TOML, out / 'ErhaiWifiBoard.h'], 'ERHAI_WIFI_DEFAULT_PS 0'),
         (['drivers/soc/sensors/board-header.py', BOARD_TOML, out / 'ErhaiSensorsBoard.h'], 'zhiyu-sensors.pack'),
-        (['drivers/soc/thermal/board-header.py', BOARD_TOML, out / 'ErhaiThermalConnectors.h'], 'pmih0104_usb1_conn_therm'),
+        (['drivers/soc/thermal/board-header.py', BOARD_TOML, out / 'ErhaiThermalConnectors.h'], 'pmih0108_usb1_conn_therm'),
         (['drivers/soc/usb/host/board-header.py', BOARD_TOML, out / 'ErhaiUsbHostBoard.h'], 'orientationGpio = 61'),
     ]
     for args, needle in generators:

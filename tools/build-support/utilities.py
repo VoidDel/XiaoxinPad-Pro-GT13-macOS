@@ -97,6 +97,7 @@ def version():
                 'sdam_offset', 'sdam_stage_offset', 'sdam_of_suffix', 'sdam_header_offset', 'sdam_header_value')},
             'esp_label': board.get('boot', {}).get('menu', {}).get('esp_label') or layout['ESP_NAME'],
         },
+        'product_name': board.get('adt', {}).get('product', {}).get('string', {}).get('product-name', 'OnePlus Pad 2 Pro'),
         'camera_isp': {
             'rear_rotate180': int(board.get('camera', {}).get('rear_isp_rotate180', 1)),
             'front_rotate180': int(board.get('camera', {}).get('front_isp_rotate180', 1)),
@@ -133,6 +134,9 @@ def _container_compile():
     cc = '/usr/lib/ccache/clang'
     ld = '/opt/apple-toolchain/bin/aarch64-apple-darwin-ld'
     signer = '/usr/local/bin/rcodesign'
+    common_include = PROJECT / 'drivers/common/include'
+    board_cfg = runpy.run_path(str(PROJECT / 'tools/board.py'))['CONFIG']
+    product_name = board_cfg.get('adt', {}).get('product', {}).get('string', {}).get('product-name', 'OnePlus Pad 2 Pro')
     for name, folder, src_files, frameworks in [
         ('gop-shot', 'gop-shot', ('gop-shot.c', 'Decompress.m'),
          ('CoreFoundation', 'CoreGraphics', 'ImageIO', 'Foundation', 'Metal')),
@@ -144,10 +148,12 @@ def _container_compile():
     ]:
         source = PROJECT / 'userland' / folder
         objects = [work / (name + Path(src).suffix + '.o') for src in src_files]
+        extra = [f'-DERHAI_COVER_PRODUCT_NAME="{product_name} Keyboard"'] if name == 'erhai-cover' else []
         for src, obj in zip(src_files, objects):
             subprocess.run([cc, '-target', 'arm64e-apple-macos14.0', '-isysroot', sdk, '-std=c11',
                             *(['-fobjc-arc'] if src.endswith('.m') else []),
-                            '-D_DARWIN_C_SOURCE', '-O2', '-I', source, '-c', source / src, '-o', obj], check=True)
+                            '-D_DARWIN_C_SOURCE', '-O2', '-I', source, '-I', common_include, *extra,
+                            '-c', source / src, '-o', obj], check=True)
         binary, = (root / path for path in BINARIES if path.endswith('/' + name))
         binary.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run([ld, '-arch', 'arm64e', '-platform_version', 'macos', '14.0', '26.1',

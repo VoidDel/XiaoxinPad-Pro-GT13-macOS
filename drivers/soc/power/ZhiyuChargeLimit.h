@@ -45,6 +45,32 @@ struct ChargeLimitController {
         }
     }
 
+    // Compute target charge current limit (uA) for PBM_OP_BATTERY_SET prop=10 from an arbitrary
+    // macOS charge limit percentage (0 or >=100 = unlimited, 55..99 = hold with 5% hysteresis).
+    uint32_t evaluatePercent(uint32_t limitPct, uint32_t socPct, int32_t battTempDeciC,
+                             bool adapterPresent, bool shuttingDown) {
+        if (shuttingDown || !adapterPresent) {
+            chargingPaused = false;
+            return restoreLimitUa;
+        }
+        if (battTempDeciC >= kOverTempDeciC || battTempDeciC < kColdTempDeciC) {
+            chargingPaused = true;
+            return kBypassChargeUa;
+        }
+        if (socPct <= kLowBatteryOverridePct) {
+            chargingPaused = false;
+            return restoreLimitUa;
+        }
+        if (limitPct == 0u || limitPct >= 100u) {
+            chargingPaused = false;
+            return restoreLimitUa;
+        }
+        const uint32_t resumePct = limitPct > 5u ? (limitPct - 5u) : 0u;
+        if (socPct >= limitPct) chargingPaused = true;
+        else if (socPct <= resumePct) chargingPaused = false;
+        return chargingPaused ? kBypassChargeUa : restoreLimitUa;
+    }
+
     // Compute target charge current limit (uA) for PBM_OP_BATTERY_SET prop=10.
     uint32_t evaluate(uint32_t socPct, int32_t battTempDeciC, bool adapterPresent, bool shuttingDown) {
         if (shuttingDown || !adapterPresent) {

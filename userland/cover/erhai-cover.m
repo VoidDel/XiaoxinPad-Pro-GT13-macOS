@@ -7,6 +7,11 @@
 #include <IOKit/ps/IOPowerSources.h>
 #include <IOKit/ps/IOPSKeys.h>
 #include <notify.h>
+#include "Sm8750BoardServices.h"
+
+#ifndef ERHAI_COVER_PRODUCT_NAME
+#define ERHAI_COVER_PRODUCT_NAME "OnePlus Pad 2 Pro Keyboard"
+#endif
 
 // Bluetooth Core 5.4, Vol 3, Part C, Appendix A: scan_fast_period, the window of a scan the user started.
 static const int64_t kScanSeconds = 31;
@@ -27,8 +32,10 @@ extern CFTypeRef IOPSCopyPowerSourcesByType(int type);
 
 static NSString *const kBattery = @"org.erhai.cover";
 
-// "OnePlus Pad 2 Pro Keyboard"; the same tablet is also sold as an OPPO.
-static bool isCover(NSString *name) { return [name containsString:@" Pad "] && [name hasSuffix:@"Keyboard"]; }
+static bool isCover(NSString *name) {
+    return ([name containsString:@" Pad "] || [name containsString:@"Lenovo"] || [name containsString:@"Xiaoxin"]) &&
+           [name hasSuffix:@"Keyboard"];
+}
 
 // Connected over Bluetooth, the cover has its battery in the system's list already.
 static bool listedOverBluetooth(void) {
@@ -73,8 +80,8 @@ static void message(void *cover, io_service_t service, natural_t type, void *arg
     port = IONotificationPortCreate(kIOMainPortDefault);
     IONotificationPortSetDispatchQueue(port, dispatch_get_main_queue());
     io_iterator_t services = 0;
-    IOServiceAddMatchingNotification(port, kIOFirstMatchNotification, IOServiceMatching("ErhaiKeyboard"), appeared, (__bridge void *)self,
-                                     &services);
+    IOServiceAddMatchingNotification(port, kIOFirstMatchNotification, IOServiceNameMatching(SM8750_KEYBOARD_SERVICE), appeared,
+                                     (__bridge void *)self, &services);
     [self found:services];
     int token;
     notify_register_dispatch(kIOPSAccNotifyAttach, &token, dispatch_get_main_queue(), ^(int which) {
@@ -106,7 +113,7 @@ static void message(void *cover, io_service_t service, natural_t type, void *arg
     IOReturn status = battery ? kIOReturnSuccess : IOPSCreatePowerSource(&battery);
     if (status == kIOReturnSuccess)
         status = IOPSSetPowerSourceDetails(battery, (__bridge CFDictionaryRef)@{
-            @kIOPSNameKey : @"OnePlus Pad 2 Pro Keyboard",
+            @kIOPSNameKey : @ERHAI_COVER_PRODUCT_NAME,
             @kIOPSTypeKey : @kIOPSAccessoryType,
             @kIOPSAccessoryCategoryKey : @"Keyboard",
             @kIOPSAccessoryIdentifierKey : kBattery,

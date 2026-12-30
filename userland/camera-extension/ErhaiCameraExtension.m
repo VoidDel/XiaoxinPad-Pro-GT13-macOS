@@ -765,7 +765,10 @@ static void erhaiAttachColorSpace(CVPixelBufferRef pb, int is420v)
 {
   (void)outError;
   CMIOExtensionDeviceProperties *p = [CMIOExtensionDeviceProperties devicePropertiesWithDictionary:@{}];
-  if ([properties containsObject:CMIOExtensionPropertyDeviceModel]) p.model = @"OnePlus Pad 2 Pro";
+#ifndef ERHAI_CAMERA_DEVICE_MODEL
+#define ERHAI_CAMERA_DEVICE_MODEL "OnePlus Pad 2 Pro"
+#endif
+  if ([properties containsObject:CMIOExtensionPropertyDeviceModel]) p.model = @ERHAI_CAMERA_DEVICE_MODEL;
   if ([properties containsObject:CMIOExtensionPropertyDeviceTransportType])
     p.transportType = @(_transportType);
   if ([properties containsObject:CMIOExtensionPropertyDeviceIsSuspended]) p.suspended = @NO;

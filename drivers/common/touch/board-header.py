@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
+import json
 from pathlib import Path
 import sys
 import tomllib
@@ -10,6 +11,11 @@ tlmm_ranges = board.get('tlmm', {}).get('reserved_ranges', [[36, 4], [74, 1]])
 range_init = ', '.join(f'{{{int(start)}u, {int(count)}u}}' for start, count in tlmm_ranges)
 width, height = (int(v) for v in panel['active'])
 width_mm, height_mm = (int(v) for v in panel['size_mm'])
+product_name = board.get('adt', {}).get('product', {}).get('string', {}).get('product-name', '')
+board_model = board.get('board', {}).get('model', '')
+manufacturer = board.get('touch', {}).get('manufacturer') or (
+    'Lenovo' if 'Lenovo' in (product_name + ' ' + board_model) else 'OnePlus'
+)
 pins = []
 if touch := board.get('touch'):
     miso, mosi, clk, cs = touch['spi_pins']
@@ -21,6 +27,7 @@ lines = [
     '#include <stdint.h>',
     'namespace sm8750touchboard {',
     *pins,
+    f'constexpr const char *manufacturer = {json.dumps(manufacturer)};',
     f'constexpr int32_t panel_width = {width};',
     f'constexpr int32_t panel_height = {height};',
     f'constexpr int32_t panel_width_tenths_mm = {width_mm * 10};',

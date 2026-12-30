@@ -11,8 +11,8 @@ namespace zhiyupanel {
 
 static constexpr uint32_t kActiveWidth = 3504;
 static constexpr uint32_t kActiveHeight = 2190;
-static constexpr uint32_t kWidthMm = 239;
-static constexpr uint32_t kHeightMm = 149;
+static constexpr uint32_t kWidthMm = 280;
+static constexpr uint32_t kHeightMm = 175;
 static constexpr uint32_t kResetGpio = 98; // TLMM 0x62, active-low
 static constexpr uint64_t kResetGpioCfg = 0x0f100000UL + kResetGpio * 0x1000UL;
 
