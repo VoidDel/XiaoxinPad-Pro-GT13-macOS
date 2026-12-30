@@ -37,7 +37,7 @@
     }
   },
   "vtable": {
-    "class": "ZhiyuCoverHID",
+    "class": "ErhaiCoverHID",
     "base": "IOHIDDevice",
     "base_kext": "com.apple.iokit.IOHIDFamily",
     "slots": 334,

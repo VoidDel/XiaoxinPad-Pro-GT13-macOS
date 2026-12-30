@@ -30,6 +30,8 @@ Source only; build outputs must not be distributed
   extensions: drivers/board/erhai/keyboard (ErhaiKeyboard.cpp,
   PogoProtocol.h, PogoContacts.h, TrackpadFeatures.h, TrackpadMT.h,
   BleContacts.h, BleReports.h),
+  drivers/board/zhiyu/keyboard (ZhiyuKeyboard.cpp, PogoContacts.h,
+  TrackpadFeatures.h, TrackpadMT.h),
   drivers/soc/audio/Aw88261.cpp and AwRegisters.h,
   drivers/soc/audio-input/Wcd9390.cpp, drivers/soc/dp/qmp-sm8750-dp.tbl,
   DpSource.h, DpStreamMath.h and DpDsc.h, drivers/soc/camera/SmartSens.h, SmartSensTables.h

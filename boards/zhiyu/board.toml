@@ -465,14 +465,24 @@ supply_pin = 81
 detect_pin = 31
 wake_pin = 87
 baud = 921600
-# GCC QUPv3 WRAP1 SE2 clock controls (SM8750 GCC_QUPV3_WRAP1_S2_CLK).
+# GCC QUPv3 WRAP1 + SE2 clock controls (Linux drivers/clk/qcom/gcc-sm8750.c):
+#   vote_register 0x52008: bits 18..21 = wrap1 core_2x/core/m_ahb/s_ahb, bit 24 = wrap1_s2
+#   halt_regs: core 0x23148, s_ahb 0x23144, m_ahb 0x23140, core_2x 0x2315c, s2 0x1827c
+#   s2_clk_src: read-only post-divider 0x1828c fed by wrap1_qspi_ref_clk_src RCG 0x188c0
 vote_register = 0x52008
-engine_cbcr = 0x18004
+wrapper_vote_shift = 18
+core_cbcr = 0x23148
+s_ahb_cbcr = 0x23144
+m_ahb_cbcr = 0x23140
+core_2x_cbcr = 0x2315c
+engine_cbcr = 0x1827c
 engine_vote_bit = 24
-engine_rcg = 0x18014
+engine_rcg = 0x188c0
+engine_postdiv_reg = 0x1828c
 smmu = 0x15000000
 smmu_size = 0x100000
-wrapper_sid = 0x422
+# Linux arch/arm64/boot/dts/qcom/sm8750.dtsi qupv3_1 (geniqup@ac0000): iommus = <&apps_smmu 0xa3 0x0>.
+wrapper_sid = 0x0a3
 
 [keyboard.layout]
 # Swap Windows-ordered Alt/GUI to Mac Command/Option on both sides of Space.

@@ -5,6 +5,7 @@
 class IOService;
 namespace erhaiuart {
 bool setupPins(IOService *owner);
+void teardownPins();
 bool detected();
 void armDetect();
 void disarmDetect();

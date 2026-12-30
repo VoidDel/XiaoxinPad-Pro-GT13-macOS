@@ -5,6 +5,7 @@
 // 658c139dd9f3f51acd019545febb65f7a7956be2. The serial engine belongs to the cover.
 #include "KeyboardUart.h"
 #include "KeyboardBoard.h"
+#include "KeyboardClock.h"
 #include "../../../common/geni/GeniSerial.h"
 #include "GeniDma.h"
 #include "QupDma.h"
@@ -80,7 +81,7 @@ const char *ioFault;
 constexpr unsigned rxFifoWriteError=1u<<25;
 constexpr unsigned rxErrorMask=0x0eu|(0x0fu<<9)|(1u<<24)|rxFifoWriteError;
 constexpr unsigned geniClkCtrlRo=0x60;
-constexpr unsigned voteMask=0xfu|(1u<<erhaiboard::engine_vote_bit);
+constexpr unsigned voteMask=wrapperVoteMask(erhaiboard::wrapper_vote_shift)|(1u<<erhaiboard::engine_vote_bit);
 uint64_t micros() {uint64_t ns;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000;}
 bool votes(bool on) {
     const uint64_t end=micros()+50000;
@@ -94,9 +95,8 @@ bool votes(bool on) {
     if(on) {
         votesAdded=voteMask&~value; next|=voteMask;
     } else {
-        // The wrapper clock votes are shared; retain them if another QUP client still has a vote.
-        next &= ~(votesAdded&(1u<<erhaiboard::engine_vote_bit));
-        if(!(next&~0xfu))next &= ~(votesAdded&0xfu);
+        // The vote word is shared (e.g. PCIe0/I2C-hub on 0x52008); release wrapper bits only if no SE on this wrapper stays voted.
+        next=voteRelease(value,votesAdded,erhaiboard::wrapper_vote_shift,erhaiboard::engine_vote_bit);
     }
     gcc.set(erhaiboard::vote_register,next);
     bool ok=(gcc.get(erhaiboard::vote_register)&voteMask)==(next&voteMask);
@@ -110,37 +110,31 @@ bool updateClock() {
     while(gcc.get(r)&1)if(micros()>=end)return false;
     return true;
 }
-unsigned rate(unsigned cfg,unsigned m,unsigned negN) {
-    const unsigned parent=(cfg>>8)&7, div=cfg&31;
-    uint64_t hz=parent==0?19200000:parent==1?600000000:parent==6?300000000:0;
-    if(div) hz=hz*2/(1+div);
-    if((cfg>>12)&3) {
-        const unsigned num=m&0xffff,den=(~negN&0xffff)+num;
-        hz=den?hz*num/den:0;
-    }
-    return hz;
+unsigned readPostdiv() {
+    return erhaiboard::engine_postdiv_reg ? postdivValue(gcc.get(erhaiboard::engine_postdiv_reg)) : 1u;
 }
 bool uartClock(unsigned version,unsigned (&rates)[8],unsigned &levels) {
     unsigned r=erhaiboard::engine_rcg;
     savedClkSel=se.get(kClkSel);savedMClk=se.get(kSerMClkCfg);savedSClk=se.get(kSerSClkCfg);
     for(unsigned i=0;i<4;++i)rcg[i]=gcc.get(r+4+4*i);
     originalClockSaved=true;
-    if(gcc.get(r+0x14)&1) {
+    // Non-DFS shared RCGs (e.g. wrap1_qspi_ref_clk_src feeding wrap1_s2 post-divider) have no CMD_DFSR at r+0x14.
+    if(!erhaiboard::engine_postdiv_reg && (gcc.get(r+0x14)&1)) {
         levels=8;
-        for(unsigned i=0;i<levels;++i)rates[i]=rate(gcc.get(r+0x1c+4*i),gcc.get(r+0x5c+4*i),gcc.get(r+0x9c+4*i));
+        for(unsigned i=0;i<levels;++i)rates[i]=rcgRate(gcc.get(r+0x1c+4*i),gcc.get(r+0x5c+4*i),gcc.get(r+0x9c+4*i));
         return true;
     }
-    // gcc_qupv3_wrap2_s0_clk_src uses the wrap1_s0 frequency table. Both exact
-    // source rates use GPLL0_EVEN (300 MHz), /1 and fractional mode.
-    const unsigned m=sampling(version)==16?768:1536,n=15625;
+    const unsigned postdiv=readPostdiv();
     rates[0]=erhaiboard::baud*sampling(version);levels=1;
-    if(rate(rcg[0],rcg[1],rcg[2])==rates[0])return true;
+    if(effectiveRate(rcgRate(rcg[0],rcg[1],rcg[2]),postdiv)==rates[0])return true;
+    FractionalRcgPlan plan{};
+    if(!planFractionalRcg(erhaiboard::baud,sampling(version),postdiv,plan))return false;
     programmedRcg=true;
-    gcc.set(r+8,(rcg[1]&~0xffffu)|m);
-    gcc.set(r+12,(rcg[2]&~0xffffu)|(~(n-m)&0xffff));
-    gcc.set(r+16,(rcg[3]&~0xffffu)|(~n&0xffff));
-    gcc.set(r+4,(rcg[0]&~0x371fu)|(2u<<12)|(6u<<8)|1);
-    return updateClock() && rate(gcc.get(r+4),gcc.get(r+8),gcc.get(r+12))==rates[0];
+    gcc.set(r+8,(rcg[1]&~0xffffu)|plan.m);
+    gcc.set(r+12,(rcg[2]&~0xffffu)|plan.negNMinusM);
+    gcc.set(r+16,(rcg[3]&~0xffffu)|plan.negD);
+    gcc.set(r+4,(rcg[0]&~0x371fu)|plan.cfgBits);
+    return updateClock() && effectiveRate(rcgRate(gcc.get(r+4),gcc.get(r+8),gcc.get(r+12)),postdiv)==rates[0];
 }
 void primary(void*) {
     // The SPI is level-high. Mask the peripheral output before ArmCpu EOIs it.
@@ -177,62 +171,76 @@ void wait(unsigned observed,unsigned timeoutMs) {
         IOLog("ErhaiKeyboard: idle: %u wakeups in %u s, irq or kick %u, timer %u; uart %u detect %u hall %u\n",
               w.wakeups,w.seconds,w.kicks,w.timeouts,irqCount(),detectIrqCount(),hallIrqCount());
 }
-void armDetect(){detectPin.clear();detectPin.arm();}
-void disarmDetect(){detectPin.mask();detectPin.clear();}
+void armDetect(){if(detectPin.ok){detectPin.clear();detectPin.arm();}}
+void disarmDetect(){if(detectPin.ok){detectPin.mask();detectPin.clear();}}
 bool consumeDetectIrq() {
-    if(!detectPin.latched())return false;
+    if(!detectPin.ok || !detectPin.latched())return false;
     detectPin.mask();
     detectPin.clear();
     __atomic_add_fetch(&detectInterrupts,1,__ATOMIC_RELAXED);
     return true;
 }
-void armHall(){hallPin.clear();hallPin.arm();}
-void disarmHall(){hallPin.mask();hallPin.clear();}
+void armHall(){if(hallPin.ok){hallPin.clear();hallPin.arm();}}
+void disarmHall(){if(hallPin.ok){hallPin.mask();hallPin.clear();}}
 bool consumeHallIrq() {
-    if(!hallPin.latched())return false;
+    if(!hallPin.ok || !hallPin.latched())return false;
     hallPin.mask();
     hallPin.clear();
     __atomic_add_fetch(&hallInterrupts,1,__ATOMIC_RELAXED);
     return true;
 }
+static void releaseTlmmPin(sm8750irq::tlmm::Pin &p) {
+    if(!p.ok)return;
+    p.mask();
+    p.clear();
+    __atomic_store_n(&p.s->gpio1[p.slot],0u,__ATOMIC_RELEASE);
+    __atomic_fetch_and(&p.s->claimed,~(1u<<p.slot),__ATOMIC_RELEASE);
+    p.ok=false;
+}
+void teardownPins() {
+    releaseTlmmPin(hallPin);
+    releaseTlmmPin(detectPin);
+    if(irqAttached) {
+        (void)armcpu_spi_set_enabled(erhaiboard::uart_spi+32,false);
+        return; // armcpu_spi_attach has no detach; keep irqLock and wakeWord valid.
+    }
+    wakeWord=nullptr;
+    if(irqLock){IOSimpleLockFree(irqLock);irqLock=nullptr;}
+}
 bool setupPins(IOService *owner) {
-    irqLock=IOSimpleLockAlloc();
+    if(!irqLock)irqLock=IOSimpleLockAlloc();
     if(!irqLock)return false;
-    auto fail=[&](){IOSimpleLockFree(irqLock);irqLock=nullptr;return false;};
+    auto fail=[&](){teardownPins();return false;};
+    const bool separateHall=(erhaiboard::hall_gpio!=erhaiboard::detect_pin);
     if(!direction.open(erhaiboard::direction_pin)||!supply.open(erhaiboard::supply_pin)||
        !detect.open(erhaiboard::detect_pin)||!txPin.open(erhaiboard::tx_pin)||
-       !rxPin.open(erhaiboard::rx_pin)||!hall.open(erhaiboard::hall_gpio))return fail();
+       !rxPin.open(erhaiboard::rx_pin)||(separateHall && !hall.open(erhaiboard::hall_gpio)))return fail();
     direction.requestOutput(false);
     supply.requestOutput(false);
     detect.config(0,0,3,false);
     txPin.config(0,3,0,false);rxPin.config(1,0,0,false);
     char why[160]={};
-    // Falling-edge TLMM summary IRQ (sm8750-erhai.dts interrupts-extended = <&tlmm 96 IRQ_TYPE_EDGE_FALLING>);
-    // Sm8750Irq.h intrCfg always clears kCfgWakeupEnable so neither GPIO routes to PDC while awake.
-    if(!detectPin.open("ErhaiKeyboard",erhaiboard::detect_pin,detect.region.va,
-                       sm8750irq::tlmm::Trigger::falling,why,sizeof(why))) {
+    // When no separate lid Hall GPIO exists on AP (hall_gpio == detect_pin), trigger on both
+    // edges of detect_pin so plug-in and unplug both wake the worker without opening GPIO twice.
+    const auto detectTrigger=separateHall ? sm8750irq::tlmm::Trigger::falling : sm8750irq::tlmm::Trigger::both;
+    if(!detectPin.open("ErhaiKeyboard",erhaiboard::detect_pin,detect.region.va,detectTrigger,why,sizeof(why))) {
         IOLog("ErhaiKeyboard: detect GPIO %u IRQ unavailable: %s\n",erhaiboard::detect_pin,why);
         if(owner)owner->setProperty("DetectIrqError",why);
         return fail();
     }
-    // Both-edge TLMM summary IRQ on hall_gpio sharing detectPin's wake slot (sm8750-erhai.dts switch-lid gpio97);
-    // hall CTL is never touched so firmware mux, bias, and supply remain intact.
-    if(!hallPin.open("ErhaiKeyboard",erhaiboard::hall_gpio,hall.region.va,
-                     sm8750irq::tlmm::Trigger::both,why,sizeof(why),detectPin.slot)) {
-        detectPin.mask();
-        detectPin.clear();
-        __atomic_store_n(&detectPin.s->gpio1[detectPin.slot],0u,__ATOMIC_RELEASE);
-        __atomic_fetch_and(&detectPin.s->claimed,~(1u<<detectPin.slot),__ATOMIC_RELEASE);
-        detectPin.ok=false;
-        IOLog("ErhaiKeyboard: hall GPIO %u IRQ unavailable: %s\n",erhaiboard::hall_gpio,why);
-        if(owner)owner->setProperty("HallIrqError",why);
-        return fail();
+    if(separateHall) {
+        if(!hallPin.open("ErhaiKeyboard",erhaiboard::hall_gpio,hall.region.va,
+                         sm8750irq::tlmm::Trigger::both,why,sizeof(why),detectPin.slot)) {
+            IOLog("ErhaiKeyboard: hall GPIO %u IRQ unavailable: %s\n",erhaiboard::hall_gpio,why);
+            if(owner)owner->setProperty("HallIrqError",why);
+            return fail();
+        }
     }
     wakeWord=&detectPin.s->gen[detectPin.slot];
     waits=sm8750irq::wakeStats(sm8750irq::wakeLogMs());
     if(owner){
         owner->setProperty("DetectIrqAttached",kOSBooleanTrue);
-        owner->setProperty("HallIrqAttached",kOSBooleanTrue);
+        owner->setProperty("HallIrqAttached",separateHall ? kOSBooleanTrue : kOSBooleanFalse);
     }
     return true;
 }
@@ -247,21 +255,29 @@ void power(bool enabled){supply.level(enabled);}
 namespace { bool quiesce(); }
 bool start(IOService *owner) {
     if(!se.open(erhaiboard::uart,0x4000)||!wrapper.open(erhaiboard::wrapper,0x2000)||!gcc.open(erhaiboard::gcc,0x60000))return false;
+    auto abortStart=[&](){stop();return false;};
     if(!clocked){
-        if(!votes(true)){IOLog("ErhaiKeyboard: QUP2 clock vote unavailable\n");return false;}
+        if(!votes(true)){IOLog("ErhaiKeyboard: QUP clock vote unavailable\n");return false;}
         clocked=true;
     }
-    // SE0, both AHB ports, core and core2x must be accessible before MMIO on the wrapper/engine.
-    const unsigned branches[]={0x232a0,0x2329c,0x23298,0x232b4,erhaiboard::engine_cbcr};
+    // Wrapper core, AHB ports (HWCG bit 1), core2x and SE branch must be active before MMIO on wrapper/SE.
+    struct Branch { unsigned cbcr; bool hwcg; };
+    const Branch branches[]={
+        {erhaiboard::core_cbcr,false},
+        {erhaiboard::s_ahb_cbcr,true},
+        {erhaiboard::m_ahb_cbcr,true},
+        {erhaiboard::core_2x_cbcr,false},
+        {erhaiboard::engine_cbcr,false},
+    };
     const uint64_t end=micros()+2000;
     for(unsigned i=0;i<5;++i) {
         unsigned cbcr;
         do {
-            cbcr=gcc.get(branches[i]);
-            if(!(cbcr>>31) || ((i==1 || i==2) && (cbcr&2)))break;
+            cbcr=gcc.get(branches[i].cbcr);
+            if(!(cbcr>>31) || (branches[i].hwcg && (cbcr&2)))break;
             if(micros()>=end) {
-                IOLog("ErhaiKeyboard: QUP2 branch %#x off, CBCR %#x\n",branches[i],cbcr);
-                return false;
+                IOLog("ErhaiKeyboard: QUP branch %#x off, CBCR %#x\n",branches[i].cbcr,cbcr);
+                return abortStart();
             }
         } while(true);
     }
@@ -271,19 +287,19 @@ bool start(IOService *owner) {
     owner->setProperty("UARTFifoEnabled",(iface&kFifoIfDisable)?kOSBooleanFalse:kOSBooleanTrue);
     owner->setProperty("UARTTxFifoWords",tx.depth,32);owner->setProperty("UARTRxFifoWords",rx.depth,32);
     if(decodeFwRevision(fw).protocol!=kProtoUart || (iface&kFifoIfDisable) || tx.widthBits!=32 ||
-       rx.widthBits!=32 || rx.depth<4 || tx.depth<4)return false;
+       rx.widthBits!=32 || rx.depth<4 || tx.depth<4)return abortStart();
     rxDepth=rx.depth;
     transportOwner=owner;
     // A DMA still running (one we could not stop, or the firmware's) is cancelled and reset before the engine is set up again.
     if(se.get(kDmaDebug)&(kDmaTxActive|kDmaRxActive)){txSubmitted=rxSubmitted=true;halted=true;}
-    if(halted && !quiesce()){owner->setProperty("QupDmaPhase","SE0 DMA did not quiesce");return false;}
+    if(halted && !quiesce()){owner->setProperty("QupDmaPhase","UART DMA did not quiesce");return abortStart();}
     se.set(kSeIrqEn,0);
-    if(!cancel(kMCmdActive,kMCmdCtrl,kMIrqStatus,kMIrqClear)||!cancel(kSCmdActive,kSCmdCtrl,kSIrqStatus,kSIrqClear))return false;
+    if(!cancel(kMCmdActive,kMCmdCtrl,kMIrqStatus,kMIrqClear)||!cancel(kSCmdActive,kSCmdCtrl,kSIrqStatus,kSIrqClear))return abortStart();
     unsigned rates[8]={},levels=0;
-    if(!uartClock(version,rates,levels)){IOLog("ErhaiKeyboard: SE0 source clock unavailable\n");return false;}
+    if(!uartClock(version,rates,levels)){IOLog("ErhaiKeyboard: UART source clock unavailable\n");return abortStart();}
     UartOptions options;options.baud=erhaiboard::baud;options.hwFlow=false;options.interrupts=false;
     auto plan=planUart(options,version,rxDepth,rates,levels);
-    if(!plan.ok){IOLog("ErhaiKeyboard: SE0 UART setup: %s\n",plan.why);return false;}
+    if(!plan.ok){IOLog("ErhaiKeyboard: UART setup: %s\n",plan.why);return abortStart();}
     for(unsigned i=0;i<plan.count;++i){
         const auto &w=plan.writes[i];
         if(w.offset==kDmaModeEn)se.set(kDmaModeEn,se.get(kDmaModeEn)|kDmaModeOn);
@@ -292,27 +308,29 @@ bool start(IOService *owner) {
     const unsigned selected=se.get(kClkSel)&7;
     const auto master=decodeSerClk(se.get(kSerMClkCfg)), slave=decodeSerClk(se.get(kSerSClkCfg));
     const unsigned r=erhaiboard::engine_rcg;
-    const unsigned actualSource=(gcc.get(r+0x14)&1) ? rates[selected] :
-        rate(gcc.get(r+4),gcc.get(r+8),gcc.get(r+12));
+    const unsigned actualSource=(!erhaiboard::engine_postdiv_reg && (gcc.get(r+0x14)&1)) ? rates[selected] :
+        effectiveRate(rcgRate(gcc.get(r+4),gcc.get(r+8),gcc.get(r+12)),readPostdiv());
     const unsigned actualBaud=master.divider ? actualSource/master.divider/sampling(version) : 0;
     owner->setProperty("UARTClockSourceHz",actualSource,32);
     owner->setProperty("UARTClockDivider",master.divider,32);owner->setProperty("UARTBaud",actualBaud,32);
     if(!master.enabled || !slave.enabled || master.divider!=slave.divider || selected!=plan.clock.level ||
        actualBaud!=plan.clock.baud) {
-        IOLog("ErhaiKeyboard: SE0 clock readback level %u, source %u, baud %u (planned %u)\n",
+        IOLog("ErhaiKeyboard: UART clock readback level %u, source %u, baud %u (planned %u)\n",
               selected,actualSource,actualBaud,plan.clock.baud);
-        return false;
+        return abortStart();
     }
-    if(!(se.get(kDmaModeEn)&kDmaModeOn)){owner->setProperty("QupDmaPhase","SE-DMA mode rejected");return false;}
+    if(!(se.get(kDmaModeEn)&kDmaModeOn)){owner->setProperty("QupDmaPhase","SE-DMA mode rejected");return abortStart();}
     se.set(kMIrqEn,kMCommonIrqs|kMCmdDone);se.set(kSIrqEn,kSCommonIrqs);
     txPin.config(1,3,0,false);rxPin.config(1,0,0,false);
     if(!irqAttached){
         uint32_t rb=0;uint64_t router=0;
         IOReturn rc=armcpu_spi_attach(erhaiboard::uart_spi+32,false,primary,nullptr,&rb,&router);
-        if(rc){IOLog("ErhaiKeyboard: UART IRQ attach %#x\n",rc);return false;}
+        if(rc){IOLog("ErhaiKeyboard: UART IRQ attach %#x\n",rc);return abortStart();}
         irqAttached=true;
+    } else {
+        (void)armcpu_spi_set_enabled(erhaiboard::uart_spi+32,true);
     }
-    if(!erhaikbdma::prepare(owner))return false;
+    if(!erhaikbdma::prepare(owner))return abortStart();
     rxAvailable=rxAt=0;ioFault=nullptr;
     se.set(kSIrqClear,~0u);se.set(kDmaRxIrqClr,~0u);se.set(kDmaTxIrqClr,~0u);
     se.set(kSCmd0,(kUartStartRead<<kOpcodeShift)|kRfrOpen);
@@ -455,7 +473,7 @@ bool send(const uint8_t *bytes,unsigned size,void (*drainRx)(),TxObservation *ob
     }
     direction.level(true);
     const uint64_t highAt=obs?micros():0;
-    IODelay(450);
+    IODelay(erhaiboard::tx_en_delay_us);
     if(obs)obs->directionHigh=direction.region.get(4);
     transmitting=true;txDmaBits=txMainBits=0;
     se.set(kMIrqClear,se.get(kMIrqStatus));se.set(kDmaTxIrqClr,se.get(kDmaTxIrqStat));
@@ -495,7 +513,8 @@ bool send(const uint8_t *bytes,unsigned size,void (*drainRx)(),TxObservation *ob
     bool done=false;
     for(;;) {
         unsigned seen=generation();
-        drainRx();
+        if(drainRx)drainRx();
+        else receiveCompletion();
         if(halted || (txDmaBits&kDmaBusError) || (txMainBits&0x0e))break;
         // Linux tx_empty observes the serializer FIFO. Wait for the main command
         // to retire as well, even if DMA finished while bytes were still on the wire.

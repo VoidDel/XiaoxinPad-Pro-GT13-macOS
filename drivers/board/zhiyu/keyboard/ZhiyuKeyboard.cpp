@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-only
 // Native macOS IOKit driver for Lenovo Xiaoxin Pad Pro GT 13 (TB378FC / zhiyu)
 // magnetic Pogo-pin keyboard & 4-finger multitouch clickpad (VID 0x17ef, PID 0x62b2).
 // Transport: SM8750 QUPv3 WRAP1 SE2 UART (0xa88000, SPI 355) @ 921600 8N1, half-duplex
@@ -25,12 +25,18 @@
 extern "C" void sm8750_cpu_input_boost(void);
 extern "C" void sm8750_gpu_input_boost(void);
 
-class ZhiyuCoverHID : public IOHIDDevice {
-    OSDeclareDefaultStructors(ZhiyuCoverHID)
+// Class name matches tools/build-support/collection.py's Erhai cover multitouch
+// rule (IOParentMatch = {IOProviderClass: ErhaiCoverHID}, VID 0x05ac, PID 613, USB).
+class ErhaiCoverHID : public IOHIDDevice {
+    OSDeclareDefaultStructors(ErhaiCoverHID)
     bool isTrackpad_ = false;
     bool ready_ = false;
+    bool closed_ = false;
     IOLock *lock_ = nullptr;
+    erhaimt::Features features_{0, true};
     uint8_t ledMask_ = 0;
+
+    IOReturn handleFeature(IOMemoryDescriptor *report, IOOptionBits options, bool write);
 
   public:
     bool initAs(bool trackpad);
@@ -38,27 +44,35 @@ class ZhiyuCoverHID : public IOHIDDevice {
     void handleStop(IOService *provider) override;
     void free() override;
     IOReturn newReportDescriptor(IOMemoryDescriptor **descriptor) const override;
-    OSNumber *newVendorIDNumber() const override { return OSNumber::withNumber(uint64_t(erhaiboard::vid), 32); }
-    OSNumber *newProductIDNumber() const override { return OSNumber::withNumber(uint64_t(erhaiboard::pid), 32); }
-    OSString *newTransportString() const override { return OSString::withCString("Serial"); }
+    OSNumber *newVendorIDNumber() const override {
+        return OSNumber::withNumber(uint64_t(isTrackpad_ ? 0x05acu : erhaiboard::vid), 32);
+    }
+    OSNumber *newProductIDNumber() const override {
+        return OSNumber::withNumber(uint64_t(isTrackpad_ ? 0x0265u : erhaiboard::pid), 32);
+    }
+    OSNumber *newLocationIDNumber() const override {
+        return OSNumber::withNumber(uint64_t(erhaiboard::uart + (isTrackpad_ ? 1u : 0u)), 32);
+    }
+    OSString *newTransportString() const override {
+        return OSString::withCString(isTrackpad_ ? "USB" : "Serial");
+    }
     OSString *newManufacturerString() const override { return OSString::withCString("Lenovo"); }
     OSString *newProductString() const override {
         return OSString::withCString(isTrackpad_ ? "Lenovo TB378FC Pogo Trackpad" : "Lenovo TB378FC Pogo Keyboard");
     }
-    OSNumber *newPrimaryUsagePageNumber() const override {
-        return OSNumber::withNumber(uint64_t(isTrackpad_ ? 0x0du : 0x01u), 32);
-    }
+    OSNumber *newPrimaryUsagePageNumber() const override { return OSNumber::withNumber(1u, 32); }
     OSNumber *newPrimaryUsageNumber() const override {
-        return OSNumber::withNumber(uint64_t(isTrackpad_ ? 0x05u : 0x06u), 32);
+        return OSNumber::withNumber(uint64_t(isTrackpad_ ? 2u : 6u), 32);
     }
+    IOReturn getReport(IOMemoryDescriptor *report, IOHIDReportType reportType, IOOptionBits options) override;
     IOReturn setReport(IOMemoryDescriptor *report, IOHIDReportType reportType, IOOptionBits options) override;
     void pushReport(const uint8_t *bytes, size_t len);
-    uint8_t pendingLedMask() const { return ledMask_; }
+    uint8_t pendingLedMask() const { return __atomic_load_n(&ledMask_, __ATOMIC_ACQUIRE); }
 };
 
-OSDefineMetaClassAndStructors(ZhiyuCoverHID, IOHIDDevice)
+OSDefineMetaClassAndStructors(ErhaiCoverHID, IOHIDDevice)
 
-bool ZhiyuCoverHID::initAs(bool trackpad)
+bool ErhaiCoverHID::initAs(bool trackpad)
 {
     if (!IOHIDDevice::init()) return false;
     isTrackpad_ = trackpad;
@@ -66,32 +80,39 @@ bool ZhiyuCoverHID::initAs(bool trackpad)
     return lock_ != nullptr;
 }
 
-bool ZhiyuCoverHID::handleStart(IOService *provider)
+bool ErhaiCoverHID::handleStart(IOService *provider)
 {
     if (!IOHIDDevice::handleStart(provider)) return false;
     setProperty("Built-In", true);
     if (isTrackpad_) {
         setProperty("SupportsGestureScrolling", true);
         setProperty("TrackpadMomentumScroll", true);
-        setProperty("ActuateDetents", true);
     }
+    IOLockLock(lock_);
+    closed_ = false;
+    IOLockUnlock(lock_);
     ready_ = true;
     return true;
 }
 
-void ZhiyuCoverHID::handleStop(IOService *provider)
+void ErhaiCoverHID::handleStop(IOService *provider)
 {
     ready_ = false;
+    if (lock_) {
+        IOLockLock(lock_);
+        closed_ = true;
+        IOLockUnlock(lock_);
+    }
     IOHIDDevice::handleStop(provider);
 }
 
-void ZhiyuCoverHID::free()
+void ErhaiCoverHID::free()
 {
     if (lock_) { IOLockFree(lock_); lock_ = nullptr; }
     IOHIDDevice::free();
 }
 
-IOReturn ZhiyuCoverHID::newReportDescriptor(IOMemoryDescriptor **descriptor) const
+IOReturn ErhaiCoverHID::newReportDescriptor(IOMemoryDescriptor **descriptor) const
 {
     const uint8_t *src = isTrackpad_ ? erhaimt::kTrackpadDescriptor : erhaikbd::kKeyboardDescriptor;
     const size_t len = isTrackpad_ ? sizeof(erhaimt::kTrackpadDescriptor) : sizeof(erhaikbd::kKeyboardDescriptor);
@@ -101,20 +122,71 @@ IOReturn ZhiyuCoverHID::newReportDescriptor(IOMemoryDescriptor **descriptor) con
     return kIOReturnSuccess;
 }
 
-IOReturn ZhiyuCoverHID::setReport(IOMemoryDescriptor *report, IOHIDReportType reportType, IOOptionBits)
+IOReturn ErhaiCoverHID::handleFeature(IOMemoryDescriptor *report, IOOptionBits options, bool write)
 {
-    if (!isTrackpad_ && reportType == kIOHIDReportTypeOutput && report && report->getLength() >= 1) {
-        uint8_t data[2] = {};
-        const size_t n = report->getLength() > sizeof(data) ? sizeof(data) : report->getLength();
-        report->readBytes(0, data, n);
-        ledMask_ = (n >= 2 && data[0] == 0x05u) ? data[1] : data[0];
-        erhaiuart::notify();
-        return kIOReturnSuccess;
+    IOReturn result = kIOReturnUnsupported;
+    IOLockLock(lock_);
+    if (closed_) {
+        result = kIOReturnOffline;
+    } else if (!report) {
+        result = kIOReturnBadArgument;
+    } else {
+        const auto length = report->getLength();
+        if (write) {
+            uint8_t bytes[2] = {};
+            if (length == 0 || length > sizeof(bytes) || report->readBytes(0, bytes, length) != length) {
+                result = kIOReturnBadArgument;
+            } else if (features_.set(options, bytes, unsigned(length), erhaimt::surface)) {
+                result = kIOReturnSuccess;
+            }
+        } else {
+            erhaimt::FeatureReport reply = {};
+            const auto status = features_.get(options, erhaimt::surface, length, reply);
+            if (status == erhaimt::GetResult::shortBuffer) {
+                result = kIOReturnNoSpace;
+            } else if (status == erhaimt::GetResult::success) {
+                auto *buffer = OSDynamicCast(IOBufferMemoryDescriptor, report);
+                if (!buffer && length != reply.length) {
+                    result = kIOReturnBadArgument;
+                } else if (report->writeBytes(0, reply.bytes, reply.length) != reply.length) {
+                    result = kIOReturnError;
+                } else {
+                    if (buffer) buffer->setLength(reply.length);
+                    result = kIOReturnSuccess;
+                }
+            }
+        }
     }
+    IOLockUnlock(lock_);
+    return result;
+}
+
+IOReturn ErhaiCoverHID::getReport(IOMemoryDescriptor *report, IOHIDReportType reportType, IOOptionBits options)
+{
+    if (isTrackpad_ && reportType == kIOHIDReportTypeFeature) {
+        return handleFeature(report, options, false);
+    }
+    return IOHIDDevice::getReport(report, reportType, options);
+}
+
+IOReturn ErhaiCoverHID::setReport(IOMemoryDescriptor *report, IOHIDReportType reportType, IOOptionBits options)
+{
+    if (isTrackpad_) {
+        return reportType == kIOHIDReportTypeFeature ? handleFeature(report, options, true) : kIOReturnUnsupported;
+    }
+    if (reportType != kIOHIDReportTypeOutput || !report) return kIOReturnUnsupported;
+    uint8_t data[2] = {};
+    const auto n = report->readBytes(0, data, sizeof(data));
+    uint8_t leds = 0;
+    if (n == 2 && data[0] == 0x05u) leds = data[1];
+    else if (n == 1 && (options & 0xffu) == 0x05u) leds = data[0];
+    else return kIOReturnUnsupported;
+    __atomic_store_n(&ledMask_, leds, __ATOMIC_RELEASE);
+    erhaiuart::notify();
     return kIOReturnSuccess;
 }
 
-void ZhiyuCoverHID::pushReport(const uint8_t *bytes, size_t len)
+void ErhaiCoverHID::pushReport(const uint8_t *bytes, size_t len)
 {
     if (!ready_ || !bytes || !len) return;
     auto *buf = IOBufferMemoryDescriptor::withBytes(bytes, len, kIODirectionNone);
@@ -125,11 +197,14 @@ void ZhiyuCoverHID::pushReport(const uint8_t *bytes, size_t len)
 
 class ZhiyuKeyboard : public IOService {
     OSDeclareDefaultStructors(ZhiyuKeyboard)
-    ZhiyuCoverHID *kbdHid_ = nullptr;
-    ZhiyuCoverHID *tpHid_ = nullptr;
+    static ZhiyuKeyboard *gActive_;
+    ErhaiCoverHID *kbdHid_ = nullptr;
+    ErhaiCoverHID *tpHid_ = nullptr;
+    IOLock *workerLock_ = nullptr;
+    bool workerExited_ = true;
     zhiyupogo::StreamFramer framer_;
     erhaimt::FrameClock tpClock_;
-    erhaiwire::Contacts lastTp_ = {};
+    erhaimt::Trackpad pad_{};
     erhaibacklight::KeyWatch brightnessKeys_;
     bool running_ = false;
     bool attached_ = false;
@@ -140,10 +215,14 @@ class ZhiyuKeyboard : public IOService {
     unsigned cusPackets_ = 0;
 
     static void workerEntry(void *arg, wait_result_t);
+    static void drainRxCallback();
     void workerLoop();
+    void drainRx();
     void handlePlainPacket(const uint8_t *pkt, size_t len);
     void sendHostCommand(const uint8_t *plain, size_t len);
+    bool sendTrackpadDelta(const erhaiwire::Contacts &prev, const erhaiwire::Contacts &next);
     void publishTouchpad(const zhiyupogo::TouchpadReport &tp);
+    void publishAttachProperties(bool plugged);
     void setAttached(bool plugged);
 
   public:
@@ -151,15 +230,42 @@ class ZhiyuKeyboard : public IOService {
     void stop(IOService *provider) override;
 };
 
+ZhiyuKeyboard *ZhiyuKeyboard::gActive_ = nullptr;
 OSDefineMetaClassAndStructors(ZhiyuKeyboard, IOService)
+
+void ZhiyuKeyboard::drainRx()
+{
+    uint8_t rx[256];
+    unsigned n = 0;
+    while ((n = erhaiuart::read(rx, sizeof(rx))) > 0) {
+        framer_.feed(rx, n, [this](const uint8_t *plain, size_t plen) {
+            handlePlainPacket(plain, plen);
+        });
+    }
+}
+
+void ZhiyuKeyboard::drainRxCallback()
+{
+    if (ZhiyuKeyboard *self = gActive_) self->drainRx();
+}
 
 void ZhiyuKeyboard::sendHostCommand(const uint8_t *plain, size_t len)
 {
     uint8_t frame[zhiyupogo::kMaxFrameLen];
     const int encoded = zhiyupogo::encodeFrame(plain, len, txKeyIdx_++ & 0x7fu, frame, sizeof(frame));
     if (encoded > 0) {
-        (void)erhaiuart::send(frame, unsigned(encoded), nullptr, nullptr);
+        (void)erhaiuart::send(frame, unsigned(encoded), drainRxCallback, nullptr);
     }
+}
+
+bool ZhiyuKeyboard::sendTrackpadDelta(const erhaiwire::Contacts &prev, const erhaiwire::Contacts &next)
+{
+    if (!tpHid_) return false;
+    erhaimt::InputReport report = {};
+    report.encode(prev, next, erhaimt::surface, tpClock_.next(erhaiuart::milliseconds()));
+    if (report.length == 0) return true;
+    tpHid_->pushReport(report.bytes, report.length);
+    return true;
 }
 
 void ZhiyuKeyboard::publishTouchpad(const zhiyupogo::TouchpadReport &tp)
@@ -175,10 +281,10 @@ void ZhiyuKeyboard::publishTouchpad(const zhiyupogo::TouchpadReport &tp)
         dst.y = c.y;
         dst.flags = c.validFinger ? 3u : 2u;
     }
-    erhaimt::InputReport report = {};
-    report.encode(lastTp_, now, erhaimt::surface, tpClock_.next(erhaiuart::milliseconds()));
-    lastTp_ = now;
-    if (report.length > 0) tpHid_->pushReport(report.bytes, report.length);
+    pad_.raw = now;
+    pad_.publish(now, [this](const erhaiwire::Contacts &prev, const erhaiwire::Contacts &next) {
+        return sendTrackpadDelta(prev, next);
+    });
 }
 
 void ZhiyuKeyboard::handlePlainPacket(const uint8_t *pkt, size_t len)
@@ -224,13 +330,31 @@ void ZhiyuKeyboard::handlePlainPacket(const uint8_t *pkt, size_t len)
     }
 }
 
+void ZhiyuKeyboard::publishAttachProperties(bool plugged)
+{
+    OSBoolean *state = plugged ? kOSBooleanTrue : kOSBooleanFalse;
+    setProperty("CoverConnected", state);
+    setProperty("erhai-keyboard-attached", state);
+    setProperty("erhai-keyboard-in-use", state);
+    setProperty("zhiyu-pogo-attached", state);
+    messageClients(kIOMessageServicePropertyChange, const_cast<char *>("erhai-keyboard-attached"));
+    messageClients(kIOMessageServicePropertyChange, const_cast<char *>("erhai-keyboard-in-use"));
+}
+
 void ZhiyuKeyboard::setAttached(bool plugged)
 {
     if (plugged == attached_) return;
     attached_ = plugged;
-    setProperty("zhiyu-pogo-attached", plugged);
     framer_.reset();
+    if (!plugged) {
+        pad_.release([this](const erhaiwire::Contacts &prev, const erhaiwire::Contacts &next) {
+            return sendTrackpadDelta(prev, next);
+        });
+        const uint8_t emptyKbd[9] = {0x05u};
+        if (kbdHid_) kbdHid_->pushReport(emptyKbd, sizeof(emptyKbd));
+    }
     erhaiuart::power(plugged);
+    publishAttachProperties(plugged);
     if (plugged) {
         IOSleep(15);
         uint8_t cmd[6];
@@ -244,24 +368,24 @@ void ZhiyuKeyboard::setAttached(bool plugged)
 void ZhiyuKeyboard::workerEntry(void *arg, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "ZhiyuKeyboard");
-    static_cast<ZhiyuKeyboard *>(arg)->workerLoop();
+    auto *self = static_cast<ZhiyuKeyboard *>(arg);
+    self->workerLoop();
+    IOLockLock(self->workerLock_);
+    self->workerExited_ = true;
+    IOLockWakeup(self->workerLock_, &self->workerExited_, true);
+    IOLockUnlock(self->workerLock_);
 }
 
 void ZhiyuKeyboard::workerLoop()
 {
-    uint8_t rx[256];
-    while (running_) {
+    while (__atomic_load_n(&running_, __ATOMIC_ACQUIRE)) {
         const unsigned gen = erhaiuart::generation();
+        if (erhaiuart::consumeDetectIrq()) erhaiuart::armDetect();
         const bool plugged = erhaiuart::detected();
         setAttached(plugged);
 
         if (attached_) {
-            const unsigned n = erhaiuart::read(rx, sizeof(rx));
-            if (n > 0) {
-                framer_.feed(rx, n, [this](const uint8_t *plain, size_t plen) {
-                    handlePlainPacket(plain, plen);
-                });
-            }
+            drainRx();
             if (kbdHid_) {
                 const uint8_t wantLed = kbdHid_->pendingLedMask();
                 if (wantLed != appliedLedMask_) {
@@ -283,28 +407,53 @@ bool ZhiyuKeyboard::start(IOService *provider)
     if (PE_parse_boot_argn("zhiyu-keyboard", &en, sizeof(en)) && en == 0) return false;
     if (!IOService::start(provider)) return false;
 
-    if (!erhaiuart::setupPins(this) || !erhaiuart::start(this)) {
+    workerLock_ = IOLockAlloc();
+    if (!workerLock_) return false;
+
+    if (!erhaiuart::setupPins(this)) {
+        IOLockFree(workerLock_);
+        workerLock_ = nullptr;
+        IOLog("ZhiyuKeyboard: UART2 (0xa88000) pin setup failed\n");
+        return false;
+    }
+    if (!erhaiuart::start(this)) {
+        erhaiuart::teardownPins();
+        IOLockFree(workerLock_);
+        workerLock_ = nullptr;
         IOLog("ZhiyuKeyboard: UART2 (0xa88000) bring-up failed\n");
         return false;
     }
 
-    kbdHid_ = OSTypeAlloc(ZhiyuCoverHID);
-    tpHid_ = OSTypeAlloc(ZhiyuCoverHID);
-    if (!kbdHid_ || !tpHid_ || !kbdHid_->initAs(false) || !tpHid_->initAs(true) ||
-        !kbdHid_->attach(this) || !tpHid_->attach(this) ||
-        !kbdHid_->start(this) || !tpHid_->start(this)) {
-        OSSafeReleaseNULL(kbdHid_);
-        OSSafeReleaseNULL(tpHid_);
+    auto cleanupStart = [&]() {
+        if (tpHid_) { tpHid_->terminate(); tpHid_->detach(this); OSSafeReleaseNULL(tpHid_); }
+        if (kbdHid_) { kbdHid_->terminate(); kbdHid_->detach(this); OSSafeReleaseNULL(kbdHid_); }
         erhaiuart::stop();
+        erhaiuart::teardownPins();
+        IOLockFree(workerLock_);
+        workerLock_ = nullptr;
+    };
+
+    kbdHid_ = OSTypeAlloc(ErhaiCoverHID);
+    tpHid_ = OSTypeAlloc(ErhaiCoverHID);
+    if (!kbdHid_ || !tpHid_ || !kbdHid_->initAs(false) || !tpHid_->initAs(true) ||
+        !kbdHid_->attach(this) || !kbdHid_->start(this) ||
+        !tpHid_->attach(this) || !tpHid_->start(this)) {
+        cleanupStart();
         return false;
     }
 
+    publishAttachProperties(false);
+    gActive_ = this;
     erhaiuart::armDetect();
-    running_ = true;
+    workerExited_ = false;
+    __atomic_store_n(&running_, true, __ATOMIC_RELEASE);
     thread_t th = nullptr;
     if (kernel_thread_start(workerEntry, this, &th) != KERN_SUCCESS) {
-        running_ = false;
-        erhaiuart::stop();
+        __atomic_store_n(&running_, false, __ATOMIC_RELEASE);
+        workerExited_ = true;
+        gActive_ = nullptr;
+        erhaiuart::disarmDetect();
+        cleanupStart();
         return false;
     }
     thread_deallocate(th);
@@ -318,12 +467,20 @@ bool ZhiyuKeyboard::start(IOService *provider)
 
 void ZhiyuKeyboard::stop(IOService *provider)
 {
-    running_ = false;
+    __atomic_store_n(&running_, false, __ATOMIC_RELEASE);
     erhaiuart::notify();
+    if (workerLock_) {
+        IOLockLock(workerLock_);
+        while (!workerExited_) IOLockSleep(workerLock_, &workerExited_, THREAD_UNINT);
+        IOLockUnlock(workerLock_);
+    }
+    gActive_ = nullptr;
     erhaiuart::disarmDetect();
     erhaiuart::power(false);
     erhaiuart::stop();
-    if (tpHid_) { tpHid_->terminate(); OSSafeReleaseNULL(tpHid_); }
-    if (kbdHid_) { kbdHid_->terminate(); OSSafeReleaseNULL(kbdHid_); }
+    erhaiuart::teardownPins();
+    if (tpHid_) { tpHid_->terminate(); tpHid_->detach(this); OSSafeReleaseNULL(tpHid_); }
+    if (kbdHid_) { kbdHid_->terminate(); kbdHid_->detach(this); OSSafeReleaseNULL(kbdHid_); }
+    if (workerLock_) { IOLockFree(workerLock_); workerLock_ = nullptr; }
     IOService::stop(provider);
 }

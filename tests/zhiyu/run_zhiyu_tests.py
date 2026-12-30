@@ -115,7 +115,7 @@ def check_generators(out: Path):
 
 
 def check_cpp_tests(out: Path):
-    print('[3/5] Compiling and executing 12 C/C++17 ASan+UBSan host unit tests...')
+    print('[3/5] Compiling and executing 13 C/C++17 ASan+UBSan host unit tests...')
     cxx = ['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
            '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
     cc = ['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
@@ -126,6 +126,7 @@ def check_cpp_tests(out: Path):
         (cxx, 'test_virtual_kbd', ['drivers/board/zhiyu/touch/tests/test_virtual_kbd.cpp'], []),
         (cxx, 'test_lenovo_pogo', ['drivers/board/zhiyu/keyboard/tests/test_lenovo_pogo.cpp'], []),
         (cxx, 'test_pogo_session', ['drivers/board/zhiyu/keyboard/tests/test_pogo_session.cpp'], [f'-I{out}']),
+        (cxx, 'test_keyboard_clock_and_tp', ['drivers/board/zhiyu/keyboard/tests/test_keyboard_clock_and_tp.cpp'], [f'-I{out}']),
         (cxx, 'zhiyu_camera_host', ['drivers/soc/camera/tests/zhiyu_camera_host.cpp'], []),
         (cxx, 'zhiyu_sdhc_host', ['drivers/common/ramblock/tests/zhiyu_sdhc_host.cpp'], []),
         (cxx, 'zhiyu_charge_limit', ['drivers/soc/power/tests/zhiyu_charge_limit.cpp'], []),
