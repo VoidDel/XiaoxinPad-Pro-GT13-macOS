@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import types
 import unittest
 from unittest.mock import patch
@@ -667,21 +668,24 @@ class Acceptance(unittest.TestCase):
     def setUpClass(cls):
         cls._class_tmp = tempfile.TemporaryDirectory()
         cls_dir = Path(cls._class_tmp.name)
-        base_board = (REPO / 'boards/erhai/board.toml').read_text(encoding='utf-8')
+        base_board = (REPO / 'boards/zhiyu/board.toml').read_text(encoding='utf-8')
         cls.board_toml = cls_dir / 'board.toml'
         cls.board_toml.write_text(
             base_board.replace('boot_bytes = 0x6000000', f'boot_bytes = {BOOT_BYTES:#x}'),
             encoding='utf-8',
         )
-        cls.gop_toml = REPO / 'boards/erhai/gop.toml'
+        cls.gop_toml = REPO / 'boards/zhiyu/gop.toml'
         cls.stage0_bytes = (
             b'\x1f\x20\x03\xd5' * 4 + HOOK['STAGE0_META_MAGIC'] +
             bytes(HOOK['STAGE0_META_BYTES'] - 16 + HOOK['STAGE0_STACK_BYTES'])
         )
         splash_dtb = HOOK['ensure_splash_dtb'](FDT_12, 0xFC800000, 0x2B00000)
         shim = make_arm64_image(b'bootshim', size=4096, image_size=4096, efi_stub=False)
-        cls.uefi_esp_bytes = HOOK['write_v2_boot'](shim, b'', splash_dtb, b'', 0, (0xA8000000, 0, 0, 0))
         cls.treeless_uefi_bytes = HOOK['write_v4_boot'](shim)
+        cls.uefi_esp_bytes = (
+            HOOK['write_v2_boot'](shim, b'', splash_dtb, b'', 0, (0xA8000000, 0, 0, 0))
+            if 'device_tree' in tomllib.loads(base_board).get('boot', {}) else cls.treeless_uefi_bytes
+        )
         cls.android_kernel = make_arm64_image(b'stock-android-kernel', size=8192)
         android_path = cls_dir / 'android_boot.img'
         HOOK['seal_boot_image'](
@@ -721,6 +725,14 @@ class Acceptance(unittest.TestCase):
             stream.write(boot)
             stream.truncate(GIB)
         cls.esp_digest = (esp_stat(cls.esp_image), main.digest(cls.esp_image))
+        # Synthetic TB378FC sensor config tree so offline tests never require extracted vendor firmware.
+        cls.sensor_rom = cls_dir / 'sensor-rom'
+        (cls.sensor_rom / 'config').mkdir(parents=True)
+        (cls.sensor_rom / 'sns_reg_config').write_bytes(
+            b'version=1\nfile=input=json.lst\nfile=output=/mnt/vendor/persist/sensors/registry/registry\n'
+        )
+        (cls.sensor_rom / 'config/json.lst').write_bytes(b'sample.json\n')
+        (cls.sensor_rom / 'config/sample.json').write_bytes(b'{"config":{"soc_id":["639"]}}\n')
 
     @classmethod
     def tearDownClass(cls):
@@ -731,6 +743,9 @@ class Acceptance(unittest.TestCase):
         encode_patch = patch.object(main, 'encode', return_value=None)
         encode_patch.start()
         self.addCleanup(encode_patch.stop)
+        rom_patch = patch.object(sensors, 'ROM', self.sensor_rom)
+        rom_patch.start()
+        self.addCleanup(rom_patch.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -2148,6 +2163,19 @@ class Acceptance(unittest.TestCase):
                 self.assertIn('No sensor pack was built: SOC0 soc_id 639 Sensor read did not finish', log)
                 self.assertIn('automatic brightness and automatic rotation stay off', log)
                 self.assertIn('WARNING   python3 tools/install update --serial FIXTURE --bundle', log)
+
+    def test_install_warns_when_sensor_rom_missing(self):
+        self.log = io.StringIO()
+        app = self.app(apply=True, layout='macos', table=stock_table())
+        app.args.work = app.work = self.root / 'missing-sensor-rom'
+        del app.channel.files['/run/esp/' + sensors.PACK]
+        with patch.object(sensors, 'ROM', self.root / 'does-not-exist'):
+            self.run_app(app)
+        self.assertIn('flash-boot:boot_a', app.state['completed'])
+        self.assertNotIn('/run/esp/' + sensors.PACK, app.channel.files)
+        log = self.log.getvalue()
+        self.assertIn('No sensor pack was built: Missing extracted sensor configuration directory', log)
+        self.assertIn('automatic brightness and automatic rotation stay off', log)
 
     @both_formats
     def test_update_adds_a_missing_sensor_pack(self):

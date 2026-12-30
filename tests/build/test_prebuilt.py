@@ -235,6 +235,7 @@ class PrebuiltTests(unittest.TestCase):
             ('kernel', 'native-kexts/include/IOMobileFramebufferABI.h', b'APPLE'),
             ('kernel', 'driver-inputs/desktop_collection.bin', b'APPLE'),
             ('boot', 'erhai-sensors.pack', b'CAL'),
+            ('boot', 'zhiyu-sensors.pack', b'CAL'),
             ('boot', 'IDENTITY.BIN', b'ID'),
             ('kernel', 'MacOSX26.1.sdk/SDKSettings.json', b'{}'),
             ('kernel', 'Kernel_Debug_Kit_26.5.2.dmg', b'DMG'),

@@ -115,7 +115,7 @@ def check_generators(out: Path):
 
 
 def check_cpp_tests(out: Path):
-    print('[3/5] Compiling and executing 13 C/C++17 ASan+UBSan host unit tests...')
+    print('[3/5] Compiling and executing 14 C/C++17 ASan+UBSan host unit tests...')
     cxx = ['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
            '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
     cc = ['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
@@ -142,7 +142,18 @@ def check_cpp_tests(out: Path):
         exe = out / name
         run([*compiler, *flags, *srcs, '-o', str(exe)])
         run([str(exe)])
-    print(f'  PASS: all {len(tests)} C/C++17 ASan+UBSan unit tests passed.')
+
+    # SensorsLoad.c + FatVolume.c FAT32 ESP pack loader verification (C11 ASan+UBSan)
+    sensor_tests = runpy.run_path(str(REPO / 'drivers/soc/sensors/Sm8750Sensors/tests/run-host-tests.py'))
+    esp_img = sensor_tests['esp_image'](out, sensor_tests['sample_pack']())
+    load_exe = out / 'sensors_load_host'
+    run([*cc, f'-I{out}', '-Idrivers/common/fat',
+         'drivers/soc/sensors/Sm8750Sensors/tests/load.c',
+         'drivers/soc/sensors/Sm8750Sensors/SensorsLoad.c',
+         'drivers/soc/sensors/Sm8750Sensors/SensorsPack.c',
+         'drivers/common/fat/FatVolume.c', '-o', str(load_exe)])
+    run([str(load_exe), str(esp_img)])
+    print(f'  PASS: all {len(tests) + 1} C/C++17 ASan+UBSan unit tests passed.')
 
 
 def check_python_and_tools():
@@ -172,6 +183,8 @@ def check_python_and_tools():
     assert ident['system-firmware-version'].startswith('XiaoxinPad-Pro-GT13-macOS '), ident
     run([sys.executable, 'tools/build', '--help'], stdout=subprocess.DEVNULL)
     run([sys.executable, 'tools/extract-zuxos-fw.py', '--help'], stdout=subprocess.DEVNULL)
+    run([sys.executable, '-m', 'unittest', 'drivers/soc/sensors/tests/test_sensor_pack.py'])
+    run([sys.executable, '-m', 'unittest', 'tests/installer/test_sensors.py'])
     print('  PASS: Python syntax & tool integration verified.')
 
 

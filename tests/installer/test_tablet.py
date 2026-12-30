@@ -496,6 +496,9 @@ class TabletFlows(unittest.TestCase):
         patched = mock.patch.object(tablet.system_disk, 'SystemUpdate', FakeSystem)
         patched.start()
         self.addCleanup(patched.stop)
+        rom_patch = mock.patch.object(main.sensors, 'ROM', self.fx.sensor_rom)
+        rom_patch.start()
+        self.addCleanup(rom_patch.stop)
 
     def release(self, macos):
         """The macOS of the version that runs."""
@@ -532,7 +535,7 @@ class TabletFlows(unittest.TestCase):
     def check_installed(self, t, layout, **sizes):
         files = self.esp_files(t)
         for rel in ('EFI/DARWIN/BOOT.BIN', 'EFI/DARWIN/VERSION', 'EFI/UniXNU/UniXNU.efi', main.identity.FILE,
-                    'EFI/DARWIN/erhai-sensors.pack', main.MENU, tablet.BACKUP + '/backup.json',
+                    main.sensors.PACK, main.MENU, tablet.BACKUP + '/backup.json',
                     tablet.BACKUP + '/android/boot_a.img', *(f'{OWN_DIR}/{name}' for name in tablet.ENV)):
             self.assertIn(rel, files)
         self.assertNotIn(tablet.STATE, files)

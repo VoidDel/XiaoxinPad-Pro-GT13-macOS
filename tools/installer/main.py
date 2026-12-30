@@ -723,7 +723,7 @@ class Installer:
             need(digest(stage / 'persist.tar') == self.channel.run('sha256sum /run/sensors/persist.tar').split()[0],
                  'Sensor registry transfer mismatch')
             return sensors.build(text, stage)
-        except (RuntimeError, ValueError, tarfile.TarError) as error:
+        except (OSError, RuntimeError, ValueError, tarfile.TarError) as error:
             shutil.rmtree(stage, ignore_errors=True)
             print('WARNING No sensor pack was built: ' + ' '.join(str(error).split()), flush=True)
             print('WARNING macOS works without it, but automatic brightness and automatic rotation stay off. '

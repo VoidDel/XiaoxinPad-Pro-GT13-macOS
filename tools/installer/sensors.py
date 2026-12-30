@@ -6,15 +6,17 @@
 """This tablet's sensor pack: its persist registry and SoC identity with the bundled stock configuration."""
 from pathlib import Path, PurePosixPath
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 import tarfile
 
 REPO = Path(__file__).resolve().parents[2]
-ROM = REPO / 'firmware/vendor/zhiyu/sensors'
+BOARD = runpy.run_path(str(REPO / 'tools/board.py'))
+ROM = BOARD['FIRMWARE'] / 'sensors'
 GENERATOR = REPO / 'drivers/soc/sensors/make-erhai-sensor-pack.py'
-PACK = 'EFI/DARWIN/zhiyu-sensors.pack'
+PACK = BOARD['CONFIG']['sensors']['esp_path']
 
 HW_PLATFORM = {0: 'Unknown', 1: 'Surf', 2: 'FFA', 3: 'Fluid', 4: 'SVLTE_FFA', 5: 'SLVTE_SURF',
                7: 'MDM_MTP_NO_DISPLAY', 8: 'MTP', 9: 'Liquid', 10: 'Dragon', 11: 'QRD', 13: 'HRD', 14: 'DTV',
@@ -73,6 +75,7 @@ def build(text, stage):
     for name, value in soc0(text).items():
         (stage / 'soc0' / name).write_bytes(value)
     # The generator reads every file of the configuration tree; the stock files only, without license sidecars.
+    need(ROM.is_dir(), f'Missing extracted sensor configuration directory {ROM}')
     shutil.copytree(ROM, stage / 'rom', ignore=shutil.ignore_patterns('*.license'))
     pack = stage / 'erhai-sensors.pack'
     result = subprocess.run([sys.executable, '-I', GENERATOR, '--rom-config', stage / 'rom',

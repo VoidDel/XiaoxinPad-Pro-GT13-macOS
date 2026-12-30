@@ -65,6 +65,7 @@ FORBIDDEN_SUBSTRINGS = (
     'erhai-bt-probe',
     'erhai-abi-probe',
     'erhai-sensors.pack',
+    'zhiyu-sensors.pack',
     'identity.bin',
 )
 FORBIDDEN_SUFFIXES = ('.dmg', '.ipsw', '.xip', '.pkg', '.aea', '.fcs.pem', '.mbn', '.mdt')
