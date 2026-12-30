@@ -823,7 +823,9 @@ socs = [[0x27f, 0x10000], [0x27f, 0x20000], [0x100027f, 0x10000], [0x100027f, 0x
 [boot.stage0]
 mailbox_base = 0x9cb00000
 sdam_ppid = 0x071
-sdam_offset = 0x50
+# Lenovo TB378FC XBL/ABL clears SDAM2 0x50..0x51 across EfiResetCold; 0x64..0x65 sits between
+# proven-persistent RTC (0x60..0x63) and sleep forensics (0x68..0x6f) and survives cold resets.
+sdam_offset = 0x64
 sdam_stage_offset = 0x70
 sdam_of_suffix = "pmic@0/nvram@7100"
 sdam_header_offset = 0x44
