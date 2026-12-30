@@ -115,27 +115,33 @@ def check_generators(out: Path):
 
 
 def check_cpp_tests(out: Path):
-    print('[3/5] Compiling and executing 11 C++17 ASan+UBSan host unit tests...')
+    print('[3/5] Compiling and executing 12 C/C++17 ASan+UBSan host unit tests...')
     cxx = ['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
            '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
+    cc = ['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+          '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
     tests = [
-        ('test_aw99706', ['drivers/board/zhiyu/backlight/tests/test_aw99706.cpp'], []),
-        ('test_nt36526e', ['drivers/board/zhiyu/touch/tests/test_nt36526e.cpp'], []),
-        ('test_virtual_kbd', ['drivers/board/zhiyu/touch/tests/test_virtual_kbd.cpp'], []),
-        ('test_lenovo_pogo', ['drivers/board/zhiyu/keyboard/tests/test_lenovo_pogo.cpp'], []),
-        ('test_pogo_session', ['drivers/board/zhiyu/keyboard/tests/test_pogo_session.cpp'], [f'-I{out}']),
-        ('zhiyu_camera_host', ['drivers/soc/camera/tests/zhiyu_camera_host.cpp'], []),
-        ('zhiyu_sdhc_host', ['drivers/common/ramblock/tests/zhiyu_sdhc_host.cpp'], []),
-        ('zhiyu_charge_limit', ['drivers/soc/power/tests/zhiyu_charge_limit.cpp'], []),
-        ('test_persist_mac', ['drivers/soc/ufs/tests/test_persist_mac.cpp'], []),
-        ('speaker_route', ['drivers/soc/audio/tests/speaker_route.cpp'], [f'-I{out}', '-Idrivers/soc/audio', '-Idrivers/common/include']),
-        ('thermal_channels', ['drivers/soc/thermal/tests/channels.cpp'], [f'-I{out}', '-Idrivers/soc/thermal', '-Idrivers/common/include']),
+        (cxx, 'test_aw99706', ['drivers/board/zhiyu/backlight/tests/test_aw99706.cpp'], []),
+        (cxx, 'test_nt36526e', ['drivers/board/zhiyu/touch/tests/test_nt36526e.cpp'], []),
+        (cxx, 'test_virtual_kbd', ['drivers/board/zhiyu/touch/tests/test_virtual_kbd.cpp'], []),
+        (cxx, 'test_lenovo_pogo', ['drivers/board/zhiyu/keyboard/tests/test_lenovo_pogo.cpp'], []),
+        (cxx, 'test_pogo_session', ['drivers/board/zhiyu/keyboard/tests/test_pogo_session.cpp'], [f'-I{out}']),
+        (cxx, 'zhiyu_camera_host', ['drivers/soc/camera/tests/zhiyu_camera_host.cpp'], []),
+        (cxx, 'zhiyu_sdhc_host', ['drivers/common/ramblock/tests/zhiyu_sdhc_host.cpp'], []),
+        (cxx, 'zhiyu_charge_limit', ['drivers/soc/power/tests/zhiyu_charge_limit.cpp'], []),
+        (cxx, 'test_persist_mac', ['drivers/soc/ufs/tests/test_persist_mac.cpp'], []),
+        (cxx, 'speaker_route', ['drivers/soc/audio/tests/speaker_route.cpp'], [f'-I{out}', '-Idrivers/soc/audio', '-Idrivers/common/include']),
+        (cc, 'zhiyu_mfc_host', ['drivers/soc/audio/tests/zhiyu_mfc_host.c',
+                                'drivers/soc/audio/Sm8750Audio/Sm8750AudioReach.c',
+                                'drivers/soc/audio/Sm8750Audio/Sm8750Gpr.c'],
+         [f'-I{out}', '-Idrivers/soc/audio/Sm8750Audio']),
+        (cxx, 'thermal_channels', ['drivers/soc/thermal/tests/channels.cpp'], [f'-I{out}', '-Idrivers/soc/thermal', '-Idrivers/common/include']),
     ]
-    for name, srcs, flags in tests:
+    for compiler, name, srcs, flags in tests:
         exe = out / name
-        run([*cxx, *flags, *srcs, '-o', str(exe)])
+        run([*compiler, *flags, *srcs, '-o', str(exe)])
         run([str(exe)])
-    print(f'  PASS: all {len(tests)} C++17 ASan+UBSan unit tests passed.')
+    print(f'  PASS: all {len(tests)} C/C++17 ASan+UBSan unit tests passed.')
 
 
 def check_python_and_tools():

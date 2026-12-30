@@ -320,11 +320,17 @@ tdm_pins = [121, 122, 123, 124]
 tdm_slots = 4
 slot_width = 32
 sample_rate = 48000
-# 4-channel Q14 AudioReach MFC mixing table (4 corner speakers: FL, FR, RL, RR).
+# 4-channel Q14 AudioReach MFC identity mixing table (1 rule, 4 out x 4 in, 56 bytes):
+#   out_ch_map = [FL(1), FR(2), LS(4), RS(5)], in_ch_map = [FL(1), FR(2), LS(4), RS(5)]
+#   matching ar_channel_map(4) in Sm8750AudioReach.c:146; diagonal Q14 unity (0x4000 = 1.0).
 speaker_mix = [
-    0x00000001, 0x00040004, 0x00020001, 0x00030004,
-    0x00004000, 0x00000000, 0x00000000, 0x40000000,
-    0x00000000, 0x00004000, 0x40000000, 0x00000000,
+    0x00000001, 0x00040004,
+    0x00020001, 0x00050004,
+    0x00020001, 0x00050004,
+    0x00004000, 0x00000000,
+    0x40000000, 0x00000000,
+    0x00000000, 0x00004000,
+    0x00000000, 0x40000000,
 ]
 # Stereo source per playback PCM channel at CGDisplayRotation angle (0=left, 1=right)
 # matching tb378fc-ubuntu quad speaker rotation mapping.
