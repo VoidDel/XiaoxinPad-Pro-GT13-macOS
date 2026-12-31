@@ -344,6 +344,37 @@ static void testLenovoPdPpsIbus() {
     puts("Lenovo HQ ibus_total: overrides buck-only IBUS in mA, clamps negative");
 }
 
+static void testSohMapping() {
+    const uint64_t now = 10000;
+    Sm8750ChargeContract c = {};
+    ChargeView view;
+    view.modelKnown = true;
+    view.online = false;
+
+    PbmState b = makeBattery(3900000, 1500000, false);
+    PowerValues p = mapPower(b, c, view, now);
+    assert(p.valid && !p.hasSoh && p.soh == 0);
+
+    b.value[PbmSoh] = 100;
+    b.valid |= pagani_bm_bit(PbmSoh);
+    p = mapPower(b, c, view, now);
+    assert(p.valid && p.hasSoh && p.soh == 100);
+
+    b.value[PbmSoh] = 92;
+    p = mapPower(b, c, view, now);
+    assert(p.valid && p.hasSoh && p.soh == 92);
+
+    // Out-of-range SOH values (0 and >100) are rejected.
+    b.value[PbmSoh] = 0;
+    p = mapPower(b, c, view, now);
+    assert(p.valid && !p.hasSoh && p.soh == 0);
+
+    b.value[PbmSoh] = 101;
+    p = mapPower(b, c, view, now);
+    assert(p.valid && !p.hasSoh && p.soh == 0);
+    puts("SOH mapping: absent, 100, 92, and out-of-range (0 / >100) rejected");
+}
+
 int main() {
     testOffline();
     testSupervoocPump();
@@ -354,5 +385,6 @@ int main() {
     testCycleCount();
     testLimitHeld();
     testLenovoPdPpsIbus();
+    testSohMapping();
     return 0;
 }

@@ -460,6 +460,30 @@ static void test_lenovo_hq_ibus(void)
     CHECK(pagani_bm_set(&b, PBM_OP_BATTERY_SET, PbmPropChargeControlLimit, 9400000, 9) == 0);
 }
 
+static void test_lenovo_soh(void)
+{
+    Fw f;
+    PbmState b;
+    fw_battery(&f, PbmLayoutLenovo);
+    f.hq[36] = 100;         /* qti_battery_charger.ko lenovo_battery_sysfs_show: HQ_POWER_SUPPLY_PROP_BATTERY_SOH = 36 (%) */
+    pagani_bm_init(&b);
+    b.layout = PbmLayoutLenovo;
+    CHECK(pagani_bm_property(&b, PbmSoh) == 36);
+    pagani_bm_refresh(&b, 1);
+    run_cycle(&b, &f);
+    CHECK(f.asked_hq[36] == 1 && pagani_bm_has(&b, PbmSoh) && b.value[PbmSoh] == 100);
+    /* Fast cycle skips F_SLOW PbmSoh while retaining the value. */
+    clear_asked(&f);
+    pagani_bm_refresh(&b, 0);
+    run_cycle(&b, &f);
+    CHECK(f.asked_hq[36] == 0 && pagani_bm_has(&b, PbmSoh) && b.value[PbmSoh] == 100);
+    /* OPLUS and QTI layouts do not poll PbmSoh. */
+    b.layout = PbmLayoutOplus;
+    CHECK(pagani_bm_property(&b, PbmSoh) == 0xff);
+    b.layout = PbmLayoutQti;
+    CHECK(pagani_bm_property(&b, PbmSoh) == 0xff);
+}
+
 int main(void)
 {
     test_probes();
@@ -472,6 +496,7 @@ int main(void)
     test_timeouts();
     test_external();
     test_lenovo_hq_ibus();
+    test_lenovo_soh();
     printf("PASS battery manager: %u checks\n", checks);
     return 0;
 }

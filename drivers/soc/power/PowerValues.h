@@ -68,8 +68,8 @@ inline unsigned decodeUsbHvcMenu(const uint32_t *pdos, unsigned count,
 struct PowerValues {
     int64_t percent, fullMah, designMah, rawMah, voltageMv;
     int amperageMa;
-    bool valid, online, charging, full, contractKnown, hasCycleCount;
-    uint32_t cycleCount;
+    bool valid, online, charging, full, contractKnown, hasCycleCount, hasSoh;
+    uint32_t cycleCount, soh;
     unsigned toEmpty, toFull;
     uint32_t mv, ma, watts;
     AdapterKind adapterKind;
@@ -159,4 +159,27 @@ struct PackCycles {
         return known;
     }
 };
+
+// Firmware BATT_SOH is a percentage (1..100); 0 would produce a 0 mAh NominalChargeCapacity.
+inline bool validSoh(int64_t percent) { return percent >= 1 && percent <= 100; }
+
+// Retains the last valid firmware BATT_SOH (1..100 %) across transient F_SLOW timeouts/errors.
+struct PackSoh {
+    bool known = false;
+    uint32_t percent = 0;
+    bool update(bool has, uint32_t value) {
+        if (has && validSoh(value)) { percent = value; known = true; }
+        return known;
+    }
+};
+
+// Apple Silicon macOS (AppleSmartBattery) separates health-based NominalChargeCapacity from live
+// temperature-compensated AppleRawMaxCapacity/FullChargeCapacity. When firmware exposes battery SOH
+// (Lenovo HQ 0x60/36, %) without a separate QMax register, derive NominalChargeCapacity from DesignCapacity,
+// falling back to fullMah when SOH is absent or outside 1..100 %.
+inline int64_t nominalCapacityMah(int64_t designMah, int64_t fullMah, bool hasSoh, uint32_t soh) {
+    if (designMah > 0 && hasSoh && validSoh(soh))
+        return (designMah * int64_t(soh) + 50) / 100;
+    return fullMah;
+}
 }

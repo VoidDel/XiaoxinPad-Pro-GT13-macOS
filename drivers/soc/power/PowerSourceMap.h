@@ -68,6 +68,8 @@ inline PowerValues mapPower(const PbmState &b, const Sm8750ChargeContract &c, co
     p.toFull = p.charging ? firmwareMinutes(pagani_bm_has(&b, PbmTimeToFull), v[PbmTimeToFull]) : 65535;
     p.hasCycleCount = pagani_bm_has(&b, PbmCycles) && v[PbmCycles] >= 0;
     p.cycleCount = p.hasCycleCount ? uint32_t(v[PbmCycles]) : 0;
+    p.hasSoh = pagani_bm_has(&b, PbmSoh) && validSoh(v[PbmSoh]);
+    p.soh = p.hasSoh ? uint32_t(v[PbmSoh]) : 0;
     p.contractKnown = p.online && sm8750_contract_fresh(&c, now);
     if (p.online) {
         p.adapterKind = classifyAdapter(b, c, view, now, p.contractKnown);

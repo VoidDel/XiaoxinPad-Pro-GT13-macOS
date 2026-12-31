@@ -61,6 +61,9 @@ static const struct {uint8_t opcode, oplus, qti, lenovo, flags;} kFields[PbmFiel
     [PbmUsbPpsStatus] = {PBM_OP_USB_GET, 33, NA, NA, F_LAYOUT},
     [PbmUsbPpsMax] = {PBM_OP_USB_GET, 36, NA, NA, F_LAYOUT},
     [PbmHqIbusTotal] = {PBM_OP_HQ_GET, NA, NA, 47, F_LAYOUT},
+    /* HQ 0x60/36 (HQ_POWER_SUPPLY_PROP_BATTERY_SOH, qti_battery_charger.ko lenovo_battery_sysfs_show @ 0x7f4);
+     * standard QBG 0x30/5 drifted to 49 % on live TB378FC hardware. */
+    [PbmSoh] = {PBM_OP_HQ_GET, NA, NA, 36, F_LAYOUT | F_SLOW},
 };
 
 static void header(uint8_t *out, uint32_t type, uint32_t opcode)

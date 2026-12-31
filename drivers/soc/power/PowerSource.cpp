@@ -32,6 +32,7 @@ class AppleSmartBattery : public IOPMPowerSource {
     AppleSmartBatteryBank *bank = nullptr;
     OSString *packSerial = nullptr;
     erhaipower::PackCycles packCycles;
+    erhaipower::PackSoh packSoh;
     erhaipower::Reserve reserveState;
     erhaipower::ReserveView reported = {true, false, false, 65535};
     uint64_t updated = 0;
@@ -149,6 +150,8 @@ public:
         const int32_t *v = b.value;
         auto p = erhaipower::mapPower(b, c, view, now);
         packCycles.update(p.hasCycleCount, p.cycleCount);
+        packSoh.update(p.hasSoh, p.soh);
+        const int64_t nominalMah = erhaipower::nominalCapacityMah(p.designMah, p.fullMah, packSoh.known, packSoh.percent);
         // Development only (never in the default boot-args): erhai-battery-percent=N reports N % in place of the
         // gauge, to test the low-battery path without draining the pack. Voltage, current and charge stay the gauge's.
         uint32_t testPercent = 0;
@@ -189,7 +192,7 @@ public:
             adapterNumber(batteryData, "FullChargeCapacity", (uint32_t)p.fullMah);
             adapterNumber(batteryData, "MaxCapacity", (uint32_t)p.fullMah);
             adapterNumber(batteryData, "RemainingCapacity", (uint32_t)p.rawMah);
-            adapterNumber(batteryData, "NominalChargeCapacity", (uint32_t)p.fullMah);
+            adapterNumber(batteryData, "NominalChargeCapacity", (uint32_t)nominalMah);
             adapterNumber(batteryData, "AppleRawCurrentCapacity", (uint32_t)p.rawMah);
             adapterNumber(batteryData, "AppleRawMaxCapacity", (uint32_t)p.fullMah);
             adapterNumber(batteryData, "AvgTimeToEmpty", p.toEmpty);
@@ -227,7 +230,7 @@ public:
         number("DesignCapacity", v[PbmDesign] / 1000);
         number("AppleRawCurrentCapacity", v[PbmChargeCounter] / 1000);
         number("AppleRawMaxCapacity", v[PbmFull] / 1000);
-        number("NominalChargeCapacity", v[PbmFull] / 1000);
+        number("NominalChargeCapacity", nominalMah);
         if (packCycles.known) setCycleCount((int)packCycles.count);
         number("AvgTimeToFull", p.toFull);
         number("AvgTimeToEmpty", p.toEmpty);

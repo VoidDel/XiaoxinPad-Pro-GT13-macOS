@@ -238,6 +238,42 @@ int main() {
     assert(publish(&owner, hq, contract, view, 205100));
     assert(!published->externalChargeCapable());
 
+    // BATT_SOH drives top-level and BatteryData NominalChargeCapacity while AppleRawMaxCapacity keeps PbmFull,
+    // and transient F_SLOW dropout or out-of-range SOH retains the last valid value.
+    auto checkNominal = [&](uint64_t wantNominal, uint64_t wantRawMax) {
+        const auto *topNom = dynamic_cast<const OSNumber *>(published->psProperty("NominalChargeCapacity"));
+        const auto *topRaw = dynamic_cast<const OSNumber *>(published->psProperty("AppleRawMaxCapacity"));
+        const auto *bd = dynamic_cast<const OSDictionary *>(published->psProperty("BatteryData"));
+        const auto *bdNom = bd ? dynamic_cast<const OSNumber *>(bd->getObject("NominalChargeCapacity")) : nullptr;
+        const auto *bdRaw = bd ? dynamic_cast<const OSNumber *>(bd->getObject("AppleRawMaxCapacity")) : nullptr;
+        assert(topNom && topNom->value() == wantNominal);
+        assert(topRaw && topRaw->value() == wantRawMax);
+        assert(bdNom && bdNom->value() == wantNominal);
+        assert(bdRaw && bdRaw->value() == wantRawMax);
+    };
+    PbmState sohBatt = makeBattery(4507000, -4401000, true);
+    sohBatt.value[PbmDesign] = 12000000;
+    sohBatt.value[PbmFull] = 11623000;
+    sohBatt.value[PbmChargeCounter] = 10576000;
+    view.online = true;
+    view.limitHeld = false;
+    assert(publish(&owner, sohBatt, contract, view, 210000));
+    checkNominal(11623, 11623);
+
+    sohBatt.value[PbmSoh] = 100;
+    sohBatt.valid |= pagani_bm_bit(PbmSoh);
+    assert(publish(&owner, sohBatt, contract, view, 211000));
+    checkNominal(12000, 11623);
+
+    // Transient dropout and out-of-range SOH must retain 12000 mAh instead of flickering to 11623 mAh.
+    sohBatt.valid &= ~pagani_bm_bit(PbmSoh);
+    assert(publish(&owner, sohBatt, contract, view, 212000));
+    checkNominal(12000, 11623);
+    sohBatt.value[PbmSoh] = 0;
+    sohBatt.valid |= pagani_bm_bit(PbmSoh);
+    assert(publish(&owner, sohBatt, contract, view, 213000));
+    checkNominal(12000, 11623);
+
     puts("PowerSource: ChargerData NotChargingReason is 64-bit, resets on release/stale, and announces at bounded rate");
     return 0;
 }

@@ -375,6 +375,7 @@ static const struct { const char *name; int id; bool signedValue; } measurements
     {"PackTemperatureCentiC", PbmTemperature, true},
     {"BatteryStatus", PbmStatus, false},
     {"BatteryHealth", PbmHealth, false},
+    {"BatterySOHPercent", PbmSoh, false},
     {"ChargeType", PbmChargeType, false},
     {"ChargingEnabled", PbmChargeEnable, false},
     {"ExternalOnline", PbmUsbOnline, false},

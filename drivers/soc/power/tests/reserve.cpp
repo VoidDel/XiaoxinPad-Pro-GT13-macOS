@@ -147,6 +147,28 @@ static void packSerialAndCycles() {
     puts("pack serial and cycle latch PASS");
 }
 
+static void packSohAndNominalCapacity() {
+    PackSoh s;
+    assert(!s.known && s.percent == 0);
+    assert(!s.update(false, 100) && !s.known);
+    assert(!s.update(true, 0) && !s.known);
+    assert(!s.update(true, 101) && !s.known);
+    assert(s.update(true, 100) && s.known && s.percent == 100);
+    // Transient F_SLOW dropout or out-of-range SOH (0 / >100) must not clobber retained SOH.
+    assert(s.update(false, 0) && s.known && s.percent == 100);
+    assert(s.update(true, 0) && s.known && s.percent == 100);
+    assert(s.update(true, 101) && s.known && s.percent == 100);
+    assert(s.update(true, 92) && s.known && s.percent == 92);
+
+    assert(nominalCapacityMah(12000, 11623, true, 100) == 12000);
+    assert(nominalCapacityMah(12000, 11623, true, 92) == 11040);
+    assert(nominalCapacityMah(12000, 11623, false, 100) == 11623);
+    assert(nominalCapacityMah(12000, 11623, true, 0) == 11623);
+    assert(nominalCapacityMah(12000, 11623, true, 101) == 11623);
+    assert(nominalCapacityMah(0, 11623, true, 100) == 11623);
+    puts("pack SOH latch and nominal capacity PASS");
+}
+
 int main() {
     onBattery();
     weakSource();
@@ -154,5 +176,6 @@ int main() {
     firmwareTimeRemaining();
     usbHvcMenu();
     packSerialAndCycles();
+    packSohAndNominalCapacity();
     return 0;
 }
