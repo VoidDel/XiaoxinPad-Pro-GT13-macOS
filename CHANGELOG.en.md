@@ -3,6 +3,111 @@
 
 [中文](CHANGELOG.md)
 
+## 1.2.0
+
+2026-12-31
+
+This release runs Docker and Linux virtual machines on the tablet itself. External displays offer more desktop sizes, HiDPI ones included, one program can use more memory, and sleep, charging and the on-screen keyboard are more reliable.
+
+**Docker and Linux virtual machines**
+
+- **Virtual machines** use the chip's own virtualization hardware. `krunkit` comes with the system and runs Docker and Linux virtual machines; see [how to use it](userland/virt/README.en.md). In part by @luckyyyyy (#500).
+
+**Display and graphics**
+
+- **External displays** offer desktops of other sizes than their own resolution: a 2K display has 2560x1440 in HiDPI, and a 4K display six HiDPI sizes, up to 3200x1800. In part by @Jack4A.
+- **A change of the display mode** keeps the picture intact, in part by @stmtc233; full-screen programs are shown in every color format.
+- **The panel's colors** follow its measured gamut, and video in Safari is no longer oversaturated, by @jaychoutzj.
+- **Matrix products and large pictures** are faster. The graphics driver is TurnipMetal 1.2.0; see its [changelog](https://github.com/yzddmr6/TurnipMetal/blob/main/CHANGELOG.en.md).
+
+**Sleep and power**
+
+- **With nothing plugged in**, the tablet no longer wakes by itself after it went to sleep (#1117); a keyboard cover that charges during sleep no longer wakes the tablet with each report of its level.
+- **A tablet that is off with a charger connected** shows a charging screen instead of starting. This is for tablets without Android.
+- **On a weak source** such as a computer or a dock, a charge is no longer taken for an interrupted one and started again and again.
+- **Waking** has one way less to hang.
+
+**On-screen keyboard and keyboard cover**
+
+- **The lock screen and the login window** always bring up the on-screen keyboard for a finger, also with another keyboard connected nearby (#1138). Programs that remap keys no longer keep it away, by @a1140314368.
+- **The on-screen keyboard** comes only when a text field is tapped (#1129), and also in sandboxed programs such as Notes and Safari, by @jaychoutzj.
+- **The keyboard cover** shows that it charges and no longer reads 0% (#1132); physical buttons are debounced one by one, by @cyq1017.
+
+**Memory and system**
+
+- **Large programs**: the limit of compressed memory is about twice what it was, and a program of 14 GB runs.
+- **Accounts without a password**: Music, desktop widgets and Siri work.
+- **"Hey Siri"**: the system can load its plug-in now.
+
+**Wireless**
+
+- **AirDrop** makes its link anew after a change of channel (#1136) and receives packets that come joined together whole. Wi-Fi scans and joins are more accurate, in part by @cyq1017, @jaychoutzj and @Diagebulandu.
+- **Bluetooth** uses a random address once the controller has taken it, in part by @cyq1017.
+
+**Camera and video**
+
+- Automatic exposure of the rear camera is more accurate, by @cyq1017; noise reduction is faster, by @stmtc233; video encoding honors shorter key frame intervals, by @cyq1017.
+
+**Installation and updates**
+
+- **A reinstallation** keeps the backup of Android's boot images and the boot menu, and the tablet starts again even after a power cut in the middle. The exception is a tablet with Ubuntu whose partitions move: do not cut its power during the installation.
+- **The boot menu** takes keys as soon as it appears, by @shaklow, and keeps the tablet's product name, by @cyq1017.
+- The installer takes a tap only on the page it was made on, in part by @matytan.
+
+## 1.1.0
+
+2026-12-30
+
+This release improves reliability and everyday use. The desktop, the lock screen and the login window share one on-screen keyboard, which splits in two in landscape; the power key with a volume key takes a screenshot; the touch screen no longer reacts to a closed keyboard cover while an external display is in use. XProtect runs again, and text recognition in Photos and Live Text works again. "Hey Siri" is a new option.
+
+**On-screen keyboard, keyboard cover and pen**
+
+- **The lock screen and the login window** use the desktop's on-screen keyboard, which is accurate in portrait (#1054, #1037). In landscape, holding the hide key splits it into two halves for two thumbs; holding it again joins them (#754).
+- **Screenshots**: press the power key and the volume key beside it together (#816).
+- **Keyboard cover**: attaching it or waking no longer dims the screen by a step (#941); the pointer no longer jumps ahead around a key press (#840); the menu bar shows the cover's battery (#1057); a key of the cover wakes the tablet, by @wuyi-levard.
+- **With the cover closed and an external display in use**, touch and pen are off, so the cover no longer touches the screen (#969).
+- **A first generation pen** is found when it is laid on the charger (#424).
+- **The volume keys** follow the orientation of the screen, by @SimonD0711.
+
+**Display and graphics**
+
+- **True Tone and Night Shift** are computed in linear light, so saturated colours keep their hue; translucent gradients have no bands; a touch ends the low refresh rate of a still picture at once. By @stmtc233.
+- **The GPU clock during video** is no longer raised by an interface that redraws now and then (#929); Low Power Mode lets the GPU go to 607 MHz, so the desktop no longer drops frames (#925).
+- **The progress bar at start-up** is drawn in full (#902). Thanks to @stmtc233 for the scale of the start-up screen.
+- **The graphics driver** is TurnipMetal 1.1.0; see its [changelog](https://github.com/yzddmr6/TurnipMetal/blob/main/CHANGELOG.en.md).
+
+**External displays and USB**
+
+- Unplugging a display, changing its mode and changing pictures in quick succession are more stable. Thanks to @Jack4A and @chinghoi.
+- **The USB-C port** detects a device again after it was empty or held an unpowered drive or dock (#986, #886).
+- Apple's USB keyboards, mice and other input devices are handled by the system's own driver.
+
+**Power**
+
+- **A charger connected after the battery ran out** turns the screen on; no forced restart is needed.
+- **Fast charging ends before a restart or shutdown**, so a tablet restarted with its charger connected is no longer left at 5 W (#979).
+
+**System**
+
+- **All eight CPU cores**: sometimes one core stopped working after a start, until the next restart. This no longer happens.
+- **XProtect and endpoint security** run again.
+- **Text recognition**: search in Photos and Live Text work again.
+- **"Hey Siri"** is in System Settings → Siri and is off by default. While it is on, the microphone listens all the time and the menu bar shows no recording indicator. By @wuyi-levard. Correction: 1.1.0 packs the plug-in in the wrong directory and the system does not load it, so it does not work in this version yet (#671).
+- **A program whose signed pointer fails its check** is ended by itself; the system no longer restarts.
+- Each tablet shows its own model name. After an abnormal restart, the cause recorded by the power chip can be read.
+
+**Wireless**
+
+- **With AirDrop open to everyone**, Wi-Fi on 5 GHz no longer stops periodically (#906); a connected tablet no longer scans every two minutes.
+- **802.1X enterprise networks** leave enough time to confirm the certificate (#607).
+- **Bluetooth**: its thread sleeps while it waits for an answer during a search or a transfer, and no data is lost under heavy traffic; fixes by @John962-65, @percyHu1997 and @lester2pastm.
+- **The microphone gain** follows the system's setting, by @percyHu1997.
+
+**Installation and updates**
+
+- **Installations that keep Android**: when Android is in slot B, or a system update has not finished, the installer says so and stops before it writes anything (#970, #977).
+- When the check for a new version fails, another network can be chosen, and the Wi-Fi step can be reached again before the installation starts; an interrupted reinstall resumes with its own settings; a reinstall of the same macOS reuses the files already downloaded. By @bisucrose, @percyHu1997, @matyle and @John962-65.
+
 ## 1.0.1
 
 2026-12-29

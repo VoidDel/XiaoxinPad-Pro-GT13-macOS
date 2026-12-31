@@ -59,12 +59,13 @@ def _make_ext2_image(src_dir: Path, img_path: Path) -> None:
 
 
 def _stage_persist_and_soc0(root: Path) -> tuple[Path, Path]:
-    persist = root / 'persist/sensors'
-    reg_dir = persist / 'registry/registry'
+    persist = root / 'persist'
+    sensors = persist / 'sensors'
+    reg_dir = sensors / 'registry/registry'
     reg_dir.mkdir(parents=True)
     (reg_dir / 'pakala_lsm6dsv_0.json.accel').write_bytes(b'{"accel":1}\n')
-    (persist / 'registry/sns_reg_version').write_bytes(b'1.0\n')
-    (persist / 'registry/parsed_file_list.csv').write_bytes(b'pakala_lsm6dsv_0.json.accel\n')
+    (sensors / 'registry/sns_reg_version').write_bytes(b'1.0\n')
+    (sensors / 'registry/parsed_file_list.csv').write_bytes(b'pakala_lsm6dsv_0.json.accel\n')
     soc0 = root / 'soc0'
     soc0.mkdir()
     for name, body in SOC_ATTRS.items():

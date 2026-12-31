@@ -28,6 +28,7 @@ DRIVER_GROUP_FUNCTIONS = {
     'sensors': ('sensors_driver',),
     'thermal': ('thermal_driver',),
     'torch': ('extra_driver',),
+    'virt': ('extra_driver',),
     'dp': ('extra_driver',),
     'camera': ('extra_driver',),
     'wifi': (),
@@ -135,10 +136,13 @@ def compiler_inputs(group=None):
 
 def version():
     board = runpy.run_path(str(PROJECT / 'tools/board.py'))
-    digest = hashlib.sha256(json.dumps(board['CONFIG']['audio'], sort_keys=True).encode())
+    audio = board['CONFIG']['audio']
+    digest = hashlib.sha256(json.dumps(audio, sort_keys=True).encode())
     digest.update(compiler_inputs('audio'))
     pc = runpy.run_path(str(PROJECT / 'tools/build-support/product_cache.py'))
+    amp_profile = audio.get('amp_profile')
+    extra = [board['FIRMWARE'] / amp_profile] if amp_profile else []
     return pc['hash_paths'](digest, PROJECT, [
-        board['PINS']/'audio.lock.toml', Path(__file__), board['FIRMWARE']/'audio/aw88261_acf.bin',
+        board['PINS']/'vendor-firmware.lock.toml', Path(__file__), *extra,
         PROJECT/'drivers/soc/wifi/Sm8750Wifi/WifiSmmuWindow.h', AUDIO, CAPTURE, PROJECT/'drivers/soc/audio-output',
         PROJECT/'drivers/soc/power/Sm8750Power']).hexdigest()

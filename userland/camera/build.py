@@ -9,6 +9,7 @@ import subprocess
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from project_identity import bundle
+from board import DRIVERS
 
 
 APP_CONFIG = {'copyright': ''}
@@ -24,11 +25,7 @@ def build(output):
     output.mkdir(parents=True, exist_ok=True)
     sdk, cc, ld, signer = (os.environ[k] for k in ('SDK', 'CC', 'LD', 'SIGNER'))
     flags = ['-target', 'arm64e-apple-macos14.0', '-isysroot', sdk, '-O3', '-Wall', '-Wextra', '-Werror',
-             '-fobjc-arc', '-fblocks',
-             f'-DERHAI_ISP_REAR_ROTATE180={rear_rot180}',
-             f'-DERHAI_ISP_FRONT_ROTATE180={front_rot180}',
-             f'-DERHAI_ISP_USE_ERHAI_SHADING={use_shading}',
-             '-I', str(driver)]
+             '-fobjc-arc', '-fblocks', '-I', str(driver), '-I', str(DRIVERS / 'camera')]
     for name in ('CameraClient', 'main', 'App'):
         subprocess.run([cc, *flags, '-c', str(source / (name + '.m')), '-o', str(output / (name + '.o'))], check=True)
     app = output / 'install/Applications/ErhaiCamera.app/Contents'

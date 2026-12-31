@@ -442,7 +442,7 @@ IOReturn ZhiyuBacklight::callPlatformFunction(const OSSymbol *name, bool wait, v
     if (name && (name->isEqualTo(erhaibacklight::kFunctionDisplay) || name->isEqualTo("ZhiyuBacklightDisplay"))) {
         return requestPower(uintptr_t(p1) != 0, p4 != nullptr);
     }
-    if (name && (name->isEqualTo(erhaibacklight::kFunctionStep) || name->isEqualTo("ZhiyuBacklightStep"))) {
+    if (name && (name->isEqualTo("ErhaiBacklightStep") || name->isEqualTo("ZhiyuBacklightStep"))) {
         const intptr_t delta = reinterpret_cast<intptr_t>(p1);
         IOLockLock(stateLock);
         int next = int(policy.target) + int(delta * 256);
@@ -451,7 +451,7 @@ IOReturn ZhiyuBacklight::callPlatformFunction(const OSSymbol *name, bool wait, v
         if (next > int(board::kMaxCode)) next = int(board::kMaxCode);
         return requestCode(uint32_t(next), false);
     }
-    if (name && name->isEqualTo(erhaibacklight::kFunctionAmbient)) {
+    if (name && name->isEqualTo("ErhaiBacklightAmbient")) {
         const intptr_t permille = reinterpret_cast<intptr_t>(p1);
         if (permille < 0) return kIOReturnSuccess;
         uint32_t clamped = permille > 1000 ? 1000u : uint32_t(permille);

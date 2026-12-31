@@ -263,15 +263,15 @@ bool checkSysst(unsigned n) {
 
 } // namespace
 
-bool tdmPins(bool enable) {
+bool linkPins(bool enable) {
     if (!enable) {
         for (auto &pin : gTdm) restore(pin);
         return true;
     }
     for (unsigned i = 0; i < 4; ++i) {
         Pin &pin = gTdm[i];
-        if (!mapPin(pin, erhai_tdm_pins[i])) {
-            tdmPins(false);
+        if (!mapPin(pin, erhai_link_pins[i])) {
+            linkPins(false);
             return false;
         }
         // lenovo-zhiyu.dts main_tdm_active_state: function i2s1 (1), drive-strength 8 mA (3), bias-disable (0)
@@ -279,13 +279,15 @@ bool tdmPins(bool enable) {
         pin.reg.write(0, cfg);
         if (pin.reg.read(0) != cfg) {
             IOLog("ZhiyuAudio: TDM gpio%u readback mismatch (wrote %#x read %#x)\n",
-                  erhai_tdm_pins[i], cfg, pin.reg.read(0));
-            tdmPins(false);
+                  erhai_link_pins[i], cfg, pin.reg.read(0));
+            linkPins(false);
             return false;
         }
     }
     return true;
 }
+
+int32_t ampVoltageOffset(unsigned) { return 0; }
 
 bool ampsProbe() {
     bool programmed = false;

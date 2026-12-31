@@ -75,6 +75,11 @@ acoustic-id = 44
 # SM8750 eUSB2 repeater tuning (amplitude, disconnect threshold, squelch, pre-emphasis).
 tuning = [[0x51, 0x0b], [0x53, 0x07], [0x54, 0x04], [0x57, 0x03]]
 
+[usb.gadget]
+# The development gadget's USB name, and the MAC addresses of its network but their last byte.
+name = "zhiyu"
+mac = "02:50:49:41:4e"
+
 [usb.host]
 # SBU and D+/D- switch (qcom,wcd9390-usbss) on i2c3 (qup1_se3: SDA gpio44, SCL gpio45), supplied by L15B.
 sbu_i2c_address = 0x0e
@@ -159,6 +164,8 @@ sleep_in_ms = 120
 # Five exact 16:10 (8:5) Retina scaled modes for 3504x2190 (200% default = 1752x1095 logical points at 2x).
 vendor_id = 0x610
 product_id = 0x8750
+# The display's identity in macOS's saved arrangements.
+uuid = "4E474F50-4449-5350-0000-000000008750"
 logical_sizes = [[2192, 1370], [1968, 1230], [1752, 1095], [1536, 960], [1312, 820]]
 
 [display.external]
@@ -302,10 +309,6 @@ smem_size = 0x200000
 mutex = 0x01f43000
 ipcc = 0x00406000
 aoss = 0x0c300000
-rsc_drv = 0x16520000
-rsc_tcs_offset = 0xd00
-cmd_db = 0x81c60000
-cmd_db_size = 0x20000
 soccp_base = 0x9ec00000
 soccp_size = 0x180000
 # PMIC SDAM2 ([boot.stage0] sdam_ppid): names the SoCCP image while it starts (between USB trace 0x72..0x74 and alarm_log 0x76).
@@ -323,8 +326,8 @@ i2c_pins = [[52, 53]]
 amp_addresses = [0x35, 0x34, 0x36, 0x37]
 amp_reset_gpios = [128, 106, 120, 108]
 amp_channels = [[0, 1, 2, 3]]
-tdm_pins = [121, 122, 123, 124]
-tdm_slots = 4
+link_pins = [121, 122, 123, 124]
+link_slots = 4
 slot_width = 32
 sample_rate = 48000
 # 4-channel Q14 AudioReach MFC identity mixing table (1 rule, 4 out x 4 in, 56 bytes):
@@ -637,42 +640,50 @@ spmi-channels = 0x0c500000
 #   Front: GC08A8  (8MP,  CCI1 bus0 @ 0x31, GPIO 117/118, MCLK4 GPIO93 @ 19.2MHz, RST GPIO7,  CSIPHY1 @ 336MHz)
 #   Pure Qualcomm SPMI PMIC regulators (NO external WL2868C); shared CSIPHY rails (ldog3/ldof1/ldoi3) are ON-only.
 [camera]
-rear_sensor = "OV13B10"
-front_sensor = "GC08A8"
-rear_lens_driver = "DW9807"
-rear_address = 0x36
-rear_sda = 113
-rear_scl = 114
-rear_mclk = 3
-rear_mclk_gpio = 92
-rear_reset_ppid = 0
-rear_reset_gpio = 11
-rear_phy = 5
-rear_link_hz = 560000000
-rear_lens_address = 0x0c
-rear_eeprom_address = 0x50
-rear_rotation_deg = 90
-rear_isp_rotate180 = 0
-front_address = 0x31
-front_sda = 117
-front_scl = 118
-front_mclk = 4
-front_mclk_gpio = 93
-front_reset_gpio = 7
-front_phy = 1
-front_link_hz = 336000000
-front_rotation_deg = 270
-front_isp_rotate180 = 0
-use_erhai_shading = 0
-mclk_hz = 19200000
-lanes = 4
-# 10 rails in fixed order: rear (DVDD, DOVDD, AVDD), front (DOVDD, DVDD, AVDD), VCM (VAF), shared PHY (ON-only).
-rails = [
-    ["ldob11", 1, 11, 1200], ["ldob10", 1, 10, 1800], ["ldob8", 1, 8, 2800],
-    ["ldob10", 1, 10, 1800], ["ldoi1", 8, 1, 1200], ["ldob7", 1, 7, 2800],
-    ["ldob16", 1, 16, 2800],
-    ["ldog3", 6, 3, 1200], ["ldof1", 5, 1, 880], ["ldoi3", 8, 3, 880],
-]
+chips = ["ZhiyuSensors.h"]
+
+[camera.rails]                   # cmd-db name = [SPMI SID, LDO number, minimum millivolts]
+ldob11 = [1, 11, 1200]
+ldob10 = [1, 10, 1800]
+ldob8 = [1, 8, 2800]
+ldoi1 = [8, 1, 1200]
+ldob7 = [1, 7, 2800]
+ldob16 = [1, 16, 2800]
+ldog3 = [6, 3, 1200]
+ldof1 = [5, 1, 880]
+ldoi3 = [8, 3, 880]
+
+[[camera.sensor]]
+position = "rear"
+chip = "OV13B10"
+bus = "cci"
+cci_master = 0
+address = 0x36
+sda = 113
+scl = 114
+mclk = 3
+mclk_gpio = 92
+reset_gpio = 11
+phy = 5
+mount = 0
+supplies = { dovdd = "ldob10", dvdd = "ldob11", avdd = "ldob8" }
+phy_supplies = ["ldoi3", "ldog3"]
+lens = { driver = "DW9807", address = 0x0c, eeprom = 0x50, supply = "ldob16" }
+
+[[camera.sensor]]
+position = "front"
+chip = "GC08A8"
+bus = "gpio"
+address = 0x31
+sda = 117
+scl = 118
+mclk = 4
+mclk_gpio = 93
+reset_gpio = 7
+phy = 1
+mount = 0
+supplies = { dovdd = "ldob10", dvdd = "ldoi1", avdd = "ldob7" }
+phy_supplies = ["ldof1", "ldog3"]
 
 [gpu]
 # Auto-scale total cap to 75% of physical RAM across 8 GB / 12 GB SKUs; reserve 1536 MiB for WindowServer.

@@ -3,9 +3,9 @@
 
 [English](README.en.md) · [硬件适配与移植架构说明](docs/TB378FC-PORT.md) · [传感器包设计说明](docs/ZHIYU-SENSOR-PACK-DESIGN.md)
 
-面向 **联想小新平板 Pro GT 13（Lenovo `TB378FC` / 代号 `zhiyu` / 骁龙 8 至尊版 `SM8750P` / Adreno 830v1）** 的原生 **macOS 27.3.1（`26C91` / `mac17j`）** 独立开源移植仓库（当前版本 **`v1.1.0`**）。
+面向 **联想小新平板 Pro GT 13（Lenovo `TB378FC` / 代号 `zhiyu` / 骁龙 8 至尊版 `SM8750P` / Adreno 830v1）** 的原生 **macOS 27.3.1（`26C91` / `mac17j`）** 独立开源移植仓库（当前已同步上游 **`v1.2.0`**）。
 
-本项目基于 [`onepluspad-2pro-macos` v1.1.0](https://github.com/yzddmr6/onepluspad-2pro-macos) 完整多板架构（Stage 0 → 板级 UEFI → UniXNU 触控启动菜单 → DarwinLoader → XNU + TurnipMetal 1.1.0），并系统性整合了 [`zhiyu-macos`](https://github.com/PickaxeHit/zhiyu-macos)、[`tb378fc-ubuntu`](https://github.com/tb378fc/tb378fc-ubuntu)、[`legion-y700-gen4-macos`](https://github.com/chenyuhao0628/legion-y700-gen4-macos) 与 [`xiaoxin-gt13-tb378fc-macos`](https://github.com/liub33960-svg/xiaoxin-gt13-tb378fc-macos) 的 TB378FC 板级驱动及实机验证成果。
+本项目基于 [`onepluspad-2pro-macos` v1.2.0](https://github.com/yzddmr6/onepluspad-2pro-macos) 完整多板架构（Stage 0 → 板级 UEFI → UniXNU 触控启动菜单 → DarwinLoader → XNU + TurnipMetal 1.2.0 + Sm8750Gunyah 硬件虚拟化），并系统性整合了 [`zhiyu-macos`](https://github.com/PickaxeHit/zhiyu-macos)、[`tb378fc-ubuntu`](https://github.com/tb378fc/tb378fc-ubuntu)、[`legion-y700-gen4-macos`](https://github.com/chenyuhao0628/legion-y700-gen4-macos) 与 [`xiaoxin-gt13-tb378fc-macos`](https://github.com/liub33960-svg/xiaoxin-gt13-tb378fc-macos) 的 TB378FC 板级驱动及实机验证成果。
 
 > **严格开源合规声明**：本仓库**不包含、不提交、不分发**任何 Apple 闭源系统文件（macOS / KDK / SDK）或联想 / 高通专有固件二进制文件（包括每台设备独立的 `IDENTITY.BIN`、`zhiyu-sensors.pack` 与 `persist`）。用户需通过 `tools/extract-zuxos-fw.py` 与 `drivers/soc/sensors/make-erhai-sensor-pack.py` 从本机或官方 ZUXOS 刷机包在本地提取固件与传感器包，并从 Apple 官方服务器获取 macOS 恢复镜像在本地组装。
 
@@ -13,7 +13,14 @@
 
 ## 真机实测状态（TB378FC 12GB + 512GB / ZUXOS 2.5 Android 17 双系统）
 
-已在实机（Slot A 统一双系统：`boot_a` Stage 0 封装原厂 ZUXOS 2.5 Android 17 内核 + `macos_esp` + `macos_nvram` + `macos`）完成 `v1.1.0` 离线冷启动与日常功能验证：
+已在实机（Slot A 统一双系统：`boot_a` Stage 0 封装原厂 ZUXOS 2.5 Android 17 内核 + `macos_esp` + `macos_nvram` + `macos`）完成离线冷启动与日常功能验证（核心功能基于 `v1.1.0` + 电源/SOH 修复实机验证，现已同步上游 **`v1.2.0`** 并完成宿主机测试与全量构建验证）：
+
+- **上游 `v1.2.0` 新增同步特性（已完成全量构建与宿主机测试，待实机复核）**：
+  - **硬件虚拟化（Docker 与 Linux 虚拟机）**：接入 `Sm8750Gunyah`（通过 `DarwinLoader` 自动透传 UEFI/ABL FDT 中的 `gunyah-resource-manager`），搭配系统自带 `krunkit` 直接使用骁龙芯片原生虚拟化硬件运行 Docker 与 Linux 虚拟机（详见 [userland/virt/README.md](userland/virt/README.md)）；
+  - **图形与外接显示**：升级 **TurnipMetal 1.2.0**（矩阵乘与大型画面加速），外接 2K/4K 显示器新增多档 HiDPI 清晰桌面（最高 3200×1800），支持更高压缩内存上限（14 GB 级大内存应用）；
+  - **睡眠、屏幕键盘与非阻塞启动菜单**：修复无外设时误唤醒、沙盒应用（备忘录/Safari）与改键软件下的屏幕键盘兼容；TB378FC `Nt36536Protocol.h` 升级非阻塞 `nt36536_start_step()` 状态机，启动菜单出现即响应按键。
+- **电源与 PD 充电采集修复（已实机验证）**：
+  - 通过联想 HQ 私有 battmgr 属性（`0x60/47` 总输入电流 `IBUS` 与 `0x60/36` 真实健康度 `SOH`）配合高通 `qcom_battmgr` 真实电量计（`PbmDesign`/`PbmFull`/`PbmChargeCounter`），修复 PD/PPS 充电输入电流仅显示 0.01A、电池 SOC/SOH 与实际不符的问题。
 
 - **A 槽统一双系统与一键互切（已实机验证）**：
   - 通过 `tools/boot-hook.py` 将 Stage 0 与 UEFI 封装进原厂 ZUXOS 2.5 `boot_a`（保留原厂 Android 17 内核与 AVB 版本属性）；
@@ -48,8 +55,8 @@
 
 | 子系统 | TB378FC（`zhiyu`）硬件规格 | 本仓库驱动与板级实现 |
 | :--- | :--- | :--- |
-| **SoC / CPU** | 高通骁龙 8 至尊版（`SM8750P`，2P+6E 8 核） | XNU 4 KiB 页 arm64e 内核（`v1.1.0` 191 补丁，含 EndpointSecurity / XProtect / OCR）+ `Sm8750Thermal`（4 路 VADC 热敏通道：`usb 0x747`、`batt-conn 0x744`、`xo`、`skin`）+ `Sm8750Policy` |
-| **GPU / 图形** | Adreno 830v1（`0x44050001`） | `Sm8750Gpu` + **TurnipMetal 1.1.0**（Metal 4 / 光追 / 网格着色器）+ `drivers/board/zhiyu/gpu/{ErhaiGpuInputs.h,StockFirmware.h}` |
+| **SoC / CPU / 虚拟化** | 高通骁龙 8 至尊版（`SM8750P`，2P+6E 8 核，Gunyah 硬件虚拟化） | XNU 4 KiB 页 arm64e 内核（`v1.2.0`，含 EndpointSecurity / XProtect / OCR / 2× 压缩内存）+ `Sm8750Gunyah`（+ `krunkit` 运行 Docker/Linux VM）+ `Sm8750Thermal`（4 路 VADC 热敏通道：`usb 0x747`、`batt-conn 0x744`、`xo`、`skin`）+ `Sm8750Policy` |
+| **GPU / 图形** | Adreno 830v1（`0x44050001`） | `Sm8750Gpu` + **TurnipMetal 1.2.0**（Metal 4 / 光追 / 网格着色器）+ `drivers/board/zhiyu/gpu/{ErhaiGpuInputs.h,StockFirmware.h}` |
 | **内置屏幕** | 13.0" CSOT NT36526 `3504×2190`（`280×175 mm`），双 DSI 同步 | `Sm8750Dpu` + `NativeGopDisplay`：DSC 1.2（10 bpc / 8 bpp，slice `876×30`，`first_line_bpg_offset=13`，`rc_range_0_max_qp=8`），`60 / 90 / 120 / 144 Hz` 无缝切频，线性光 True Tone / Night Shift UCSC，HS 模式关屏序列，五档 16:10 HiDPI |
 | **背光** | 双路 Awinic AW99706B（`0x76`：主 `i2c@888000` GPIO 8/9，从 `i2c@880000` GPIO 0/1，共享 HWEN GPIO 88） | `ZhiyuBacklight`（`drivers/board/zhiyu/backlight/`）：自动同步主从 `CFG2 (ILED_MAX)` 消除左右亮度差，12-bit `41..4095` 调光与 1% 防黑屏下限，接入系统亮度滑块与 ALS |
 | **触控与手写笔** | Novatek NT36526E-THP SPI（`0xa90000`，GPIO 48..51，IRQ 162）+ 联想 AP501U 主动笔 | `ZhiyuTouch`（`drivers/board/zhiyu/touch/`）：动态解析 `novatek_ts_fw.bin` 头部，TB378FC trim ID `{0x15,*,*,0x23,0x65,0x03}`，10 指触控 + 4095 级压感手写笔 + `sm8750_display_input()` 唤醒 + 统一锁屏/桌面 OSK |
@@ -58,7 +65,7 @@
 | **传感器** | `sensortek stk_stk6b9x` 环境光 + 加速度计/陀螺仪（ADSP SSC） | `Sm8750Sensors` + `SensorsLoad.c`：从 ESP 读取每机 `EFI/DARWIN/zhiyu-sensors.pack`（`json.lst` + 本机 `persist` 注册表），支持自动亮度与 `sm8750-rotated` 四向自动旋屏 |
 | **前后双摄 + AF** | 前置 `GC08A8`（8MP，GPIO 117/118 `0x31`，CSIPHY1）+ 后置 `OV13B10`（13MP，CCI0 Master 0 `0x36`，CSIPHY5）+ `DW9807` VCM 对焦（`0x0c`） | `Sm8750Camera`（`Ov13b10Tables.h` / `Gc08a8Regs.h` / `LensMotor.h` + `ErhaiCameraIsp.h`）：纯高通 SPMI PMIC 供电、19.2 MHz XO MCLK、TLMM GPIO 11 复位、24 MiB SMMU 双缓冲、DW9807 独立双字节写入、横屏正向无倒置、高光防偏紫与共享 CSIPHY 电源轨 ON-only |
 | **内置 microSD** | SM8750 SDHC2（`0x08804000`）+ BayHub BH201 电平转换器 | `ZhiyuSdhc.h`（`drivers/common/ramblock/`）：仅控制 `ldob9`（2.96V）、**严禁触碰后摄 `ldob8`**，GPIO 55 插拔检测，`0x260` bit24 外部反馈时钟（待接入启动路径） |
-| **电源与护电池** | 11,803 mAh 单芯电池，高通标准 `qcom_battmgr`（原厂充电上限 `9.4 A`） | `ErhaiPower` + `ZhiyuChargeLimit.h`：彻底隔离一加 SC8547A 电荷泵与 CPS8601，支持 80% / 40–60% / 纯旁路供电与重启前停充保护 |
+| **电源与护电池** | 12,000 mAh（标称 11,803 mAh）单芯电池，高通 `qcom_battmgr` + 联想 HQ 属性（原厂充电上限 `9.4 A`） | `ErhaiPower` + `ZhiyuChargeLimit.h`：隔离一加 SC8547A 电荷泵与 CPS8601，读取 HQ `0x60/47` 总输入电流与 `0x60/36` 健康度 `SOH` + QBG 真实电量计，支持 80% / 40–60% / 纯旁路供电与重启前停充保护 |
 | **无线与存储** | WCN7860 Wi-Fi 7 + BT 5.4；256 GB / 512 GB UFS 4.0（17 个原厂保护区） | `Sm8750Wifi`（含联想 WMI `V1A` 修复 + AirDrop / 802.1X）+ `Sm8750AirLink` + `Sm8750Bluetooth`（`brhbtfw20.mbn` + H4）+ `NativeUfs`（WriteBooster + 4 路中断投递线程） |
 | **USB-C & 外接屏** | WCD9390 USBSS（`i2c3` GPIO 44/45 `0x0e`，方向 GPIO 61） | `Sm8750UsbHost` + `Sm8750XhciHost` + `Sm8750Dp`（宽总线 2px/clk，支持 VBUS/UCSI 与 4K/5K DP 外接显示） |
 | **手电筒与按键** | PM8550 后置闪光灯（通道 1+4，掩码 `0x09`，上限 200 mA）；PON RESIN=音量减、PM8550 GPIO6=音量加 | `Sm8750Torch` + `ErhaiButtons`（TB378FC 反转音量键 + 90°/180° 四向音量旋转 + `电源键 + 音量减` 截屏组合键） |
@@ -126,7 +133,7 @@ python3 tools/boot-hook.py \
 
 本项目站在以下开源社区项目之上，完整第三方版权与许可证见 [LICENSE](LICENSE)、[LICENSES/](LICENSES/) 与 [NOTICE](NOTICE)：
 
-- **[yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos)**（`v1.1.0`）及 **[TurnipMetal](https://github.com/yzddmr6/TurnipMetal)**（`v1.1.0`）—— 核心多板架构、SM8750 SoC 驱动、UEFI/UniXNU/DarwinLoader 引导链与平板安装器；
+- **[yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos)**（`v1.2.0`）及 **[TurnipMetal](https://github.com/yzddmr6/TurnipMetal)**（`v1.2.0`）—— 核心多板架构、SM8750 SoC 驱动、Gunyah 虚拟化、UEFI/UniXNU/DarwinLoader 引导链与平板安装器；
 - **[PickaxeHit/zhiyu-macos](https://github.com/PickaxeHit/zhiyu-macos)** —— TB378FC（`zhiyu`）双 AW99706 背光、四路 AW88480、NT36526E 触控/手写笔、PersistMac 与固件提取工具；
 - **tb378fc-ubuntu**（Linux 7.4 主线移植）—— TB378FC 精确设备树、NT36526 3504×2190 面板时序、原厂磁吸 Pogo 键盘协议、OV13B10/GC08A8/DW9807 相机与 SDHC2 BH201 硬件真值；
 - **[chenyuhao0628/legion-y700-gen4-macos](https://github.com/chenyuhao0628/legion-y700-gen4-macos)** —— 联想 SM8750P 平台 `VirtualKbdHID`、动态 Novatek 固件头解析、GC08A8 传感器、SDHC2 与限充护电池设计；

@@ -3,15 +3,22 @@
 
 [简体中文](README.md) · [Porting & Hardware Reference](docs/TB378FC-PORT.md) · [Sensor Pack Design](docs/ZHIYU-SENSOR-PACK-DESIGN.md)
 
-Standalone open-source native **macOS 27.3.1 (`26C91` / `mac17j`)** port for the **Lenovo Xiaoxin Pad Pro GT 13 (`TB378FC` / `zhiyu` / Qualcomm Snapdragon 8 Elite `SM8750P` / Adreno 830v1)** (currently synced to **`v1.1.0`**).
+Standalone open-source native **macOS 27.3.1 (`26C91` / `mac17j`)** port for the **Lenovo Xiaoxin Pad Pro GT 13 (`TB378FC` / `zhiyu` / Qualcomm Snapdragon 8 Elite `SM8750P` / Adreno 830v1)** (currently synced to upstream **`v1.2.0`**).
 
-Built on the [`onepluspad-2pro-macos` v1.1.0](https://github.com/yzddmr6/onepluspad-2pro-macos) multi-board architecture (Stage 0 → Board UEFI → UniXNU touch boot menu → DarwinLoader → XNU + TurnipMetal 1.1.0) and integrating verified TB378FC board drivers and hardware truth from `zhiyu-macos`, `tb378fc-ubuntu`, `legion-y700-gen4-macos`, and `xiaoxin-gt13-tb378fc-macos`.
+Built on the [`onepluspad-2pro-macos` v1.2.0](https://github.com/yzddmr6/onepluspad-2pro-macos) multi-board architecture (Stage 0 → Board UEFI → UniXNU touch boot menu → DarwinLoader → XNU + TurnipMetal 1.2.0 + `Sm8750Gunyah`) and integrating verified TB378FC board drivers and hardware truth from `zhiyu-macos`, `tb378fc-ubuntu`, `legion-y700-gen4-macos`, and `xiaoxin-gt13-tb378fc-macos`.
 
 > **Open-Source Compliance**: This repository contains **zero** proprietary Apple binaries or Lenovo/Qualcomm vendor firmware blobs (and zero per-device `IDENTITY.BIN`, `zhiyu-sensors.pack`, or `persist` data). Extract your own device firmware locally with `tools/extract-zuxos-fw.py` into `firmware/vendor/zhiyu/`.
 
 ## Live Hardware Verification Status (TB378FC 12 GB + 512 GB, Slot A Dual-Boot)
 
-Verified on real hardware booting standalone on **Slot A** (`boot_a` hooked with Stage 0 over stock ZUXOS 2.5 Android 17 + `macos_esp` + `macos_nvram` + 255.23 GiB persistent APFS `macos`):
+Verified on real hardware booting standalone on **Slot A** (`boot_a` hooked with Stage 0 over stock ZUXOS 2.5 Android 17 + `macos_esp` + `macos_nvram` + 255.23 GiB persistent APFS `macos`), now synced with upstream **`v1.2.0`** (host-tested and full kernel/UEFI/utilities build-verified):
+
+- **Upstream `v1.2.0` Sync Highlights (Build & Host-Test Verified, Pending On-Device Retest)**:
+  - **Hardware Virtualization (Docker & Linux VMs)**: Added `Sm8750Gunyah` (using live FDT `gunyah-resource-manager` handoff in `DarwinLoader`) + built-in `krunkit` to run Docker and Linux VMs natively on Snapdragon virtualization hardware (see [userland/virt/README.md](userland/virt/README.md)).
+  - **Graphics & External HiDPI Displays**: Upgraded to **TurnipMetal 1.2.0**, added 2K/4K external HiDPI scaled desktop modes (up to 3200×1800), and doubled compressed memory ceiling for large apps (~14 GB).
+  - **Sleep, OSK & Non-Blocking Boot Menu**: Sleep/wake reliability fixes, sandboxed app & key-remapper OSK fixes, and non-blocking `nt36536_start_step()` in `drivers/board/zhiyu/touch/Nt36536Protocol.h` so boot-menu buttons respond immediately while touch firmware downloads.
+- **Lenovo PD/PPS Telemetry & Battery SOH Fixes (Verified on Hardware)**:
+  - `ErhaiPower` reads Lenovo HQ battmgr properties (`0x60/47` total input current `IBUS`, `0x60/36` battery health `SOH`) and real Qualcomm QBG gauge registers (`PbmDesign` / `PbmFull` / `PbmChargeCounter`), fixing 0.01 A PD input current reporting and mismatched SOC/SOH.
 
 - **Unified Slot A Dual-Boot & One-Click OS Switching (Verified)**:
   - `boot-hook.py` wraps stock ZUXOS 2.5 `boot_a` with Stage 0 + UEFI while preserving the stock Android 17 kernel and AVB properties.

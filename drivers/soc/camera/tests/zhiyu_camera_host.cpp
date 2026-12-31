@@ -96,30 +96,28 @@ int main() {
     assert(ov13b10SetStream(ov, false) && ov.lastMode == 0u);
 
     // Verify TB378FC live Sm8750Camera wiring (OV13B10 + GC08A8 + DW9807 + CCI0 M0 + TLMM rear reset + 19.2 MHz MCLK + 24 MiB arena).
-    static_assert(ERHAI_CAMERA_REAR_IS_OV13B10 == 1u);
-    static_assert(ERHAI_CAMERA_FRONT_IS_GC08A8 == 1u);
     static_assert(ERHAI_CAMERA_REAR_LENS_IS_DW9807 == 1u);
     static_assert(kCciMaster == 0u);
-    static_assert(kHasRearResetGpio);
-    static_assert(kPins[kPinRearReset].gpio == 11u);
-    static_assert(kSensors[0].idReg == 0x300au && kSensors[0].idValue == 0x560d42u);
-    static_assert(kSensors[1].idReg == 0x03f0u && kSensors[1].idValue == 0x08a8u);
-    static_assert(kSensors[0].mclk == 3u && kSensors[0].mclkHz == kXoHz);
-    static_assert(kSensors[1].mclk == 4u && kSensors[1].mclkHz == kXoHz);
+    static_assert(kSensorCount == 2u);
+    static_assert(kSensors[0].position == kSm8750CameraRear && kSensors[0].resetPin == 11u && kSensors[0].resetPpid == 0u);
+    static_assert(kSensors[0].chip == &erhaicamera::OV13B10);
+    static_assert(kSensors[1].position == kSm8750CameraFront && kSensors[1].resetPin == 7u && kSensors[1].resetPpid == 0u);
+    static_assert(kSensors[1].chip == &erhaicamera::GC08A8);
+    static_assert(kSensors[0].chip->idRegister == 0x300au && kSensors[0].chip->id == 0x560d42u && kSensors[0].chip->idBytes == 3u);
+    static_assert(kSensors[1].chip->idRegister == 0x03f0u && kSensors[1].chip->id == 0x08a8u && kSensors[1].chip->idBytes == 2u);
+    static_assert(kSensors[0].mclk == 3u && kSensors[0].chip->mclkHz == kXoHz);
+    static_assert(kSensors[1].mclk == 4u && kSensors[1].chip->mclkHz == kXoHz);
     static_assert(kMaxCameraArenaBytes == (24u << 20));
     static_assert(cciResetMaster(0u) == kCciResetM0 && cciResetMaster(1u) == kCciResetM1);
 
     // Verify Bayer orders and ping-pong DMA layouts for both live sensors.
-    assert(sensorBayer(kSm8750CameraRear) == kSm8750CameraGRBG);
-    assert(sensorBayer(kSm8750CameraFront) == kSm8750CameraRGGB);
+    assert(kSensors[0].chip->bayer == kSm8750CameraGRBG);
+    assert(kSensors[1].chip->bayer == kSm8750CameraRGGB);
     PairLayout rearPair{}, frontPair{};
     assert(pairLayout(2104u, 1560u, rearPair) && rearPair.arena <= kMaxCameraArenaBytes);
     assert(pairLayout(3264u, 2448u, frontPair) && frontPair.arena == (20u << 20));
-    assert(tableMode("ov13b10", 2104u, 1560u) != nullptr);
-    assert(tableMode("ov13b10", 4208u, 3120u) != nullptr);
-    assert(tableMode("gc08a8", 3264u, 2448u) != nullptr);
 
-    // Verify live SmartSens<Ops> dispatch for TB378FC rear OV13B10 and front GC08A8.
+    // Verify live SensorDevice<Ops> dispatch for TB378FC rear OV13B10 and front GC08A8.
     struct LiveSensorMock {
         uint32_t expectedId = 0;
         uint16_t expectedIdReg = 0;
@@ -130,16 +128,16 @@ int main() {
         uint32_t vtsWritten = 0;
         uint32_t gainWritten = 0;
         uint32_t expWritten = 0;
-        bool vote(erhaicamera::Rail, bool) { return true; }
-        bool reset(const erhaicamera::BoardSensor &, bool) { return true; }
-        bool mclk(unsigned, unsigned hz, bool) { return hz == 19200000u; }
+        bool supply(erhaicamera::Supply, bool) { return true; }
+        bool reset(bool) { return true; }
+        bool clock(bool) { return true; }
         void delay(unsigned) {}
-        bool read(unsigned, unsigned reg, unsigned bytes, uint32_t &val) {
+        bool read(unsigned reg, unsigned bytes, uint32_t &val) {
             assert(reg == expectedIdReg && bytes == expectedIdBytes);
             val = expectedId;
             return true;
         }
-        bool write(unsigned, unsigned reg, unsigned, unsigned val) {
+        bool write(unsigned reg, unsigned, unsigned val) {
             ++writeCount;
             lastReg = uint16_t(reg);
             lastVal = val;
@@ -151,8 +149,8 @@ int main() {
     };
     {
         LiveSensorMock rm{0x560d42u, 0x300au, 3u};
-        erhaicamera::SmartSens<LiveSensorMock> rear(rm, kSensorBoards[0], erhaicamera::Sensor::rear);
-        assert(rear.powerOn() && rear.identify() && rear.configure(true));
+        erhaicamera::SensorDevice<LiveSensorMock> rear(rm, *kSensors[0].chip);
+        assert(rear.powerOn() && rear.identify() && rear.configure());
         assert(rm.vtsWritten == 3196u);
         assert(rm.expWritten == 1000u && rm.gainWritten == 0x0100u);
         assert(rear.controls(1501u, 15872u)); // odd exposure allowed on OV13B10; 15.5x -> 0x0f80
@@ -163,8 +161,8 @@ int main() {
     }
     {
         LiveSensorMock fm{0x08a8u, 0x03f0u, 2u};
-        erhaicamera::SmartSens<LiveSensorMock> front(fm, kSensorBoards[1], erhaicamera::Sensor::front);
-        assert(front.powerOn() && front.identify() && front.configure(true));
+        erhaicamera::SensorDevice<LiveSensorMock> front(fm, *kSensors[1].chip);
+        assert(front.powerOn() && front.identify() && front.configure());
         assert(fm.writeCount == 265u + 173u + 2u);
         assert(fm.expWritten == 1000u && fm.gainWritten == 1024u);
         assert(front.controls(2000u, 4096u));

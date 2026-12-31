@@ -19,10 +19,11 @@ subprocess.run([sys.executable, local / 'audio-input/board-header.py', drivers['
 deps = [work, drivers['INCLUDE']]
 amp = drivers['BOARD']['CONFIG'].get('audio', {}).get('amp', 'aw88261')
 if amp == 'aw88480':
-    amp_exclude = {'Aw88261.cpp'}
+    amp_exclude = {'SpeakerAmps.cpp', 'Aw88261.cpp', 'Aw88461.cpp'}
 else:
     amp_exclude = {'ZhiyuAw88480.cpp'}
     subprocess.run([sys.executable, local / 'audio/aw-profile.py', work / 'AwProfile.h'], check=True)
+subprocess.run([sys.executable, local / 'audio/speaker-parameters.py', work / 'SpeakerParameters.h'], check=True)
 audio_srcs = [p for p in sorted((local / 'audio').glob('*.cpp')) if p.name not in amp_exclude]
 drivers['compile_driver']('ErhaiAudio', [*audio_srcs, *sorted((local / 'audio-input').glob('*.cpp')),
                           *(audio / n for n in ('Sm8750Gpr.c', 'Sm8750AudioReach.c', 'AudioSequence.c'))],

@@ -20,7 +20,6 @@
 #include <kern/thread.h>
 #include <pexpert/pexpert.h>
 #include <Sm8750BoardServices.h>
-#include <ErhaiBacklightClient.h>
 
 extern "C" void sm8750_cpu_input_boost(void);
 extern "C" void sm8750_gpu_input_boost(void);
@@ -206,7 +205,6 @@ class ZhiyuKeyboard : public IOService {
     zhiyupogo::StreamFramer framer_;
     erhaimt::FrameClock tpClock_;
     erhaimt::Trackpad pad_{};
-    erhaibacklight::KeyWatch brightnessKeys_;
     bool running_ = false;
     bool attached_ = false;
     uint8_t txKeyIdx_ = 0;
@@ -310,9 +308,6 @@ void ZhiyuKeyboard::handlePlainPacket(const uint8_t *pkt, size_t len)
         if (zhiyupogo::parseCuskeyReport(pkt, len, cus)) {
             ++cusPackets_;
             zhiyupogo::buildMacConsumerReport(cus, macRep);
-            if (erhaibacklight::keysEnabled()) {
-                erhaibacklight::step(brightnessKeys_.consumer(cus.usages[0]), "zhiyu-pogo");
-            }
             if (kbdHid_) kbdHid_->pushReport(macRep, sizeof(macRep));
         }
         break;

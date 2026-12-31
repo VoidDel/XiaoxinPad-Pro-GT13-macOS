@@ -3,9 +3,10 @@
 CXX ?= c++
 OUT ?= build
 BOARD ?= ../../../boards/zhiyu/board.toml
-CPPFLAGS += -I. -I$(OUT) -I../../common/rpmh -I../../common/include
+BOARD_NAME := $(notdir $(patsubst %/,%,$(dir $(BOARD))))
+CPPFLAGS += -I. -Itests -I$(OUT) -I../../board/$(BOARD_NAME)/camera -I../../common/rpmh -I../../common/include
 CXXFLAGS += -std=c++20 -O2 -Wall -Wextra -Werror -pthread
-HEADERS := $(wildcard *.h)
+HEADERS := $(wildcard *.h tests/*.h ../../board/$(BOARD_NAME)/camera/*.h)
 .PHONY: test
 $(OUT)/ErhaiCameraBoard.h: board-header.py $(BOARD)
 	python3 board-header.py $(BOARD) $@

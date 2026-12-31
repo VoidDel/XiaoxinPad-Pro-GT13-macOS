@@ -39,14 +39,14 @@ int main(void)
     uint32_t iid[8], id[8], off[8], sz[8];
 
     /* 1. Verify 4-slot TDM interface & 6.144 MHz bit clock. */
-    ArTdm t;
-    ar_sm8750_tdm(&t);
+    ArLink t;
+    ar_sm8750_link(&t);
     assert(t.lpaif_type == 0u && t.intf_idx == 1u && t.slots == 4u && t.slot_width == 32u);
     assert(t.slot_mask == 0x0fu);
-    assert(AR_TDM_BIT_CLOCK == 48000u * 4u * 32u);
+    assert(AR_LINK_BIT_CLOCK == 48000u * 4u * 32u);
 
     const ArFormat devFmt = {48000u, 32u, 4u};
-    uint32_t n = ar_config_speaker_tdm(buf, sizeof buf, AR_PORT_APM, 1u, &t, &devFmt);
+    uint32_t n = ar_config_speaker_link(buf, sizeof buf, AR_PORT_APM, 1u, &t, &devFmt);
     assert(n > 0u);
 
     /* 2. Verify MFC output media format + 0x0800101f channel mixer coefficient rule. */

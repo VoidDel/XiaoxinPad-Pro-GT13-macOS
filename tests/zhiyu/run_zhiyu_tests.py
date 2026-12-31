@@ -62,9 +62,11 @@ def check_board_contract():
     assert cfg['display']['backlight']['i2c_pins'] == [[8, 9], [0, 1]]
     assert cfg['keyboard']['vid'] == 0x17ef and cfg['keyboard']['pid'] == 0x62b2
     assert cfg['keyboard']['uart'] == 0x00a88000 and cfg['keyboard']['direction_pin'] == 29
-    assert cfg['audio']['amp'] == 'aw88480' and cfg['audio']['tdm_slots'] == 4
-    assert cfg['camera']['rear_sensor'] == 'OV13B10' and cfg['camera']['front_sensor'] == 'GC08A8'
-    assert cfg['camera']['rear_lens_driver'] == 'DW9807' and len(cfg['camera']['rails']) == 10
+    assert cfg['audio']['amp'] == 'aw88480' and cfg['audio']['link_slots'] == 4
+    cam_sensors = {s['position']: s for s in cfg['camera']['sensor']}
+    assert cam_sensors['rear']['chip'] == 'OV13B10' and cam_sensors['front']['chip'] == 'GC08A8'
+    assert cam_sensors['rear']['lens']['driver'] == 'DW9807' and len(cfg['camera']['rails']) == 9
+    assert 'Sm8750Gunyah' in mod['modules']
     assert cfg['sdhc']['vmmc_resource'] == 'ldob9' and cfg['sdhc']['cd_gpio'] == 55
     assert cfg['power']['battery_layout'] == 'lenovo-zhiyu'
     assert cfg['power']['stock_charge_limit_ua'] == 9400000
@@ -97,9 +99,9 @@ def check_generators(out: Path):
         (['drivers/board/zhiyu/backlight/generate.py', BOARD_TOML, out / 'ZhiyuBacklightBoard.h'], 'kHwenGpio = 88u'),
         (['drivers/common/touch/board-header.py', BOARD_TOML, out / 'TouchBoard.h'], 'panel_width = 3504'),
         (['drivers/board/zhiyu/keyboard/board-header.py', BOARD_TOML, out / 'KeyboardBoard.h'], 'vid = 0x17efu'),
-        (['drivers/soc/audio/board-header.py', BOARD_TOML, out / 'ErhaiAudioBoard.h'], 'ERHAI_AUDIO_TDM_SLOTS 0x4U'),
+        (['drivers/soc/audio/board-header.py', BOARD_TOML, out / 'ErhaiAudioBoard.h'], 'ERHAI_AUDIO_LINK_SLOTS 0x4U'),
         (['drivers/soc/audio-input/board-header.py', BOARD_TOML, out / 'ErhaiMicBoard.h'], 'micbias_mv = 0x708'),
-        (['drivers/soc/camera/board-header.py', BOARD_TOML, out / 'ErhaiCameraBoard.h'], 'ERHAI_CAMERA_REAR_SENSOR "OV13B10"'),
+        (['drivers/soc/camera/board-header.py', BOARD_TOML, out / 'ErhaiCameraBoard.h'], '&erhaicamera::OV13B10'),
         (['drivers/soc/power/compile.py', '--header', BOARD_TOML, out / 'ErhaiPowerBoard.h'], 'ZHIYU_STOCK_CHARGE_LIMIT_UA 9400000u'),
         (['drivers/soc/wifi/board-header.py', BOARD_TOML, out / 'ErhaiWifiBoard.h'], 'ERHAI_WIFI_DEFAULT_PS 0'),
         (['drivers/soc/sensors/board-header.py', BOARD_TOML, out / 'ErhaiSensorsBoard.h'], 'zhiyu-sensors.pack'),
@@ -115,7 +117,7 @@ def check_generators(out: Path):
 
 
 def check_cpp_tests(out: Path):
-    cxx = ['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+    cxx = ['c++', '-std=c++20', '-Wall', '-Wextra', '-Werror',
            '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
     cc = ['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
           '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
@@ -128,6 +130,8 @@ def check_cpp_tests(out: Path):
         (cxx, 'test_keyboard_clock_and_tp', ['drivers/board/zhiyu/keyboard/tests/test_keyboard_clock_and_tp.cpp'], [f'-I{out}']),
         (cxx, 'zhiyu_camera_host', ['drivers/soc/camera/tests/zhiyu_camera_host.cpp'],
          [f'-I{out}', '-Idrivers/soc/camera', '-Idrivers/common/rpmh', '-Idrivers/common/include']),
+        (cxx, 'virt_abi_host', ['drivers/soc/virt/tests/abi_host.cpp'],
+         ['-Idrivers/soc/virt', '-Idrivers/common/include']),
         (cxx, 'torch_host', ['drivers/soc/torch/tests/torch_host.cpp'],
          ['-Idrivers/soc/torch', '-Idrivers/common/include']),
         (cxx, 'zhiyu_sdhc_host', ['drivers/common/ramblock/tests/zhiyu_sdhc_host.cpp'], []),
