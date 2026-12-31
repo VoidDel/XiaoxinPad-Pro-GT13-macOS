@@ -17,9 +17,11 @@
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IOService.h>
 #include <IOKit/hid/IOHIDDevice.h>
+#include <kern/clock.h>
 #include <kern/thread.h>
 #include <pexpert/pexpert.h>
 #include <Sm8750BoardServices.h>
+#include <Sm8750PowerContract.h>
 
 extern "C" void sm8750_cpu_input_boost(void);
 extern "C" void sm8750_gpu_input_boost(void);
@@ -202,16 +204,37 @@ class ZhiyuKeyboard : public IOService {
     ErhaiCoverHID *tpHid_ = nullptr;
     IOLock *workerLock_ = nullptr;
     bool workerExited_ = true;
+    bool pmJoined_ = false;
+    bool wentOff_ = false;
+    bool sleepWanted_ = false;
+    bool sleepParked_ = false;
+    uint32_t sleeps_ = 0;
     zhiyupogo::StreamFramer framer_;
+    zhiyupogo::PowerMachine powerState_{};
     erhaimt::FrameClock tpClock_;
     erhaimt::Trackpad pad_{};
     bool running_ = false;
-    bool attached_ = false;
     uint8_t txKeyIdx_ = 0;
     uint8_t appliedLedMask_ = 0xffu;
     unsigned kbdPackets_ = 0;
     unsigned tpPackets_ = 0;
     unsigned cusPackets_ = 0;
+
+    struct PowerOps {
+        ZhiyuKeyboard *self;
+        void disarmDetect() { erhaiuart::disarmDetect(); }
+        void armDetect() { erhaiuart::armDetect(); }
+        bool detected() { return erhaiuart::detected(); }
+        bool startUart() { return erhaiuart::start(self); }
+        bool stopUart() { return erhaiuart::stop(); }
+        void setPower(bool on) { erhaiuart::power(on); }
+        void releaseInput(bool kbdDown, bool cusDown) { self->releaseInput(kbdDown, cusDown); }
+        void initAttachedDevice() { self->initAttachedDevice(); }
+        void publishAttached(bool plugged) {
+            self->publishAttachProperties(plugged);
+            IOLog("ZhiyuKeyboard: magnetic pogo cover %s\n", plugged ? "attached" : "detached");
+        }
+    };
 
     static void workerEntry(void *arg, wait_result_t);
     static void drainRxCallback();
@@ -222,11 +245,14 @@ class ZhiyuKeyboard : public IOService {
     bool sendTrackpadDelta(const erhaiwire::Contacts &prev, const erhaiwire::Contacts &next);
     void publishTouchpad(const zhiyupogo::TouchpadReport &tp);
     void publishAttachProperties(bool plugged);
-    void setAttached(bool plugged);
+    void releaseInput(bool kbdDown, bool cusDown);
+    void initAttachedDevice();
+    bool parkForSleep();
 
   public:
     bool start(IOService *provider) override;
     void stop(IOService *provider) override;
+    IOReturn setPowerState(unsigned long state, IOService *device) override;
 };
 
 ZhiyuKeyboard *ZhiyuKeyboard::gActive_ = nullptr;
@@ -295,6 +321,7 @@ void ZhiyuKeyboard::handlePlainPacket(const uint8_t *pkt, size_t len)
         uint8_t macRep[9];
         if (zhiyupogo::parseKbdReport(pkt, len, kbd) && zhiyupogo::buildMacKeyboardReport(kbd, macRep)) {
             ++kbdPackets_;
+            powerState_.noteKbdReport(kbd);
             if (kbdHid_) kbdHid_->pushReport(macRep, sizeof(macRep));
             sm8750_cpu_input_boost();
             sm8750_gpu_input_boost();
@@ -307,6 +334,7 @@ void ZhiyuKeyboard::handlePlainPacket(const uint8_t *pkt, size_t len)
         uint8_t macRep[5];
         if (zhiyupogo::parseCuskeyReport(pkt, len, cus)) {
             ++cusPackets_;
+            powerState_.noteCuskeyReport(cus);
             zhiyupogo::buildMacConsumerReport(cus, macRep);
             if (kbdHid_) kbdHid_->pushReport(macRep, sizeof(macRep));
         }
@@ -339,28 +367,92 @@ void ZhiyuKeyboard::publishAttachProperties(bool plugged)
     messageClients(kIOMessageServicePropertyChange, const_cast<char *>("erhai-keyboard-in-use"));
 }
 
-void ZhiyuKeyboard::setAttached(bool plugged)
+void ZhiyuKeyboard::releaseInput(bool kbdDown, bool cusDown)
 {
-    if (plugged == attached_) return;
-    attached_ = plugged;
     framer_.reset();
-    if (!plugged) {
-        pad_.release([this](const erhaiwire::Contacts &prev, const erhaiwire::Contacts &next) {
-            return sendTrackpadDelta(prev, next);
-        });
+    pad_.release([this](const erhaiwire::Contacts &prev, const erhaiwire::Contacts &next) {
+        return sendTrackpadDelta(prev, next);
+    });
+    if (kbdDown && kbdHid_) {
         const uint8_t emptyKbd[9] = {0x05u};
-        if (kbdHid_) kbdHid_->pushReport(emptyKbd, sizeof(emptyKbd));
+        kbdHid_->pushReport(emptyKbd, sizeof(emptyKbd));
     }
-    erhaiuart::power(plugged);
-    publishAttachProperties(plugged);
-    if (plugged) {
-        IOSleep(15);
-        uint8_t cmd[6];
-        const size_t n = zhiyupogo::buildTpAutosleepCmd(false, cmd);
-        sendHostCommand(cmd, n);
-        appliedLedMask_ = 0xffu;
+    if (cusDown && kbdHid_) {
+        const uint8_t emptyCus[5] = {0x06u};
+        kbdHid_->pushReport(emptyCus, sizeof(emptyCus));
     }
-    IOLog("ZhiyuKeyboard: magnetic pogo cover %s\n", plugged ? "attached" : "detached");
+}
+
+void ZhiyuKeyboard::initAttachedDevice()
+{
+    framer_.reset();
+    IOSleep(15);
+    uint8_t cmd[6];
+    const size_t n = zhiyupogo::buildTpAutosleepCmd(false, cmd);
+    sendHostCommand(cmd, n);
+    appliedLedMask_ = 0xffu;
+}
+
+bool ZhiyuKeyboard::parkForSleep()
+{
+    if (!__atomic_load_n(&sleepWanted_, __ATOMIC_SEQ_CST)) return false;
+    PowerOps ops{this};
+    const bool stopped = powerState_.suspend(ops);
+    if (!stopped) IOLog("ZhiyuKeyboard: UART quiesce unconfirmed before sleep\n");
+    IOLockLock(workerLock_);
+    if (__atomic_load_n(&sleepWanted_, __ATOMIC_SEQ_CST) && __atomic_load_n(&running_, __ATOMIC_ACQUIRE)) {
+        sleepParked_ = true;
+        IOLockWakeup(workerLock_, &sleepParked_, true);
+        while (__atomic_load_n(&sleepWanted_, __ATOMIC_SEQ_CST) && __atomic_load_n(&running_, __ATOMIC_ACQUIRE)) {
+            IOLockSleep(workerLock_, &sleepWanted_, THREAD_UNINT);
+        }
+        sleepParked_ = false;
+    }
+    const bool alive = __atomic_load_n(&running_, __ATOMIC_ACQUIRE);
+    IOLockUnlock(workerLock_);
+    if (alive && !powerState_.resume(ops)) {
+        IOLog("ZhiyuKeyboard: UART2 bring-up failed on wake\n");
+    }
+    return true;
+}
+
+IOReturn ZhiyuKeyboard::setPowerState(unsigned long state, IOService *)
+{
+    if (!workerLock_) return sm8750power::kAckNow;
+    if (state == sm8750power::kOff) {
+        IOLockLock(workerLock_);
+        if (!__atomic_load_n(&running_, __ATOMIC_ACQUIRE) || workerExited_) {
+            IOLockUnlock(workerLock_);
+            return sm8750power::kAckNow;
+        }
+        __atomic_store_n(&sleepWanted_, true, __ATOMIC_SEQ_CST);
+        erhaiuart::notify();
+        uint64_t deadline = 0;
+        // ErhaiButtons.cpp:624: 500 ms park bound (> worst-case ~190 ms pass of attach + TX + quiesce + votes).
+        clock_interval_to_deadline(500, kMillisecondScale, &deadline);
+        while (!sleepParked_ && !workerExited_ && __atomic_load_n(&running_, __ATOMIC_ACQUIRE) &&
+               IOLockSleepDeadline(workerLock_, &sleepParked_, deadline, THREAD_UNINT) != THREAD_TIMED_OUT) {
+        }
+        const bool parked = sleepParked_;
+        const bool firstOff = !wentOff_;
+        wentOff_ = true;
+        IOLockUnlock(workerLock_);
+        if (firstOff) {
+            IOLog("ZhiyuKeyboard: sleep %u: %s\n", ++sleeps_,
+                  parked ? "parked (UART, power, and IRQs off)" : "park timeout");
+        }
+        return sm8750power::kAckNow;
+    }
+    IOLockLock(workerLock_);
+    if (!wentOff_) {
+        IOLockUnlock(workerLock_);
+        return sm8750power::kAckNow;
+    }
+    wentOff_ = false;
+    __atomic_store_n(&sleepWanted_, false, __ATOMIC_SEQ_CST);
+    IOLockWakeup(workerLock_, &sleepWanted_, false);
+    IOLockUnlock(workerLock_);
+    return sm8750power::kAckNow;
 }
 
 void ZhiyuKeyboard::workerEntry(void *arg, wait_result_t)
@@ -371,6 +463,7 @@ void ZhiyuKeyboard::workerEntry(void *arg, wait_result_t)
     IOLockLock(self->workerLock_);
     self->workerExited_ = true;
     IOLockWakeup(self->workerLock_, &self->workerExited_, true);
+    IOLockWakeup(self->workerLock_, &self->sleepParked_, true);
     IOLockUnlock(self->workerLock_);
 }
 
@@ -378,11 +471,12 @@ void ZhiyuKeyboard::workerLoop()
 {
     while (__atomic_load_n(&running_, __ATOMIC_ACQUIRE)) {
         const unsigned gen = erhaiuart::generation();
+        if (parkForSleep()) continue;
         if (erhaiuart::consumeDetectIrq()) erhaiuart::armDetect();
-        const bool plugged = erhaiuart::detected();
-        setAttached(plugged);
+        PowerOps ops{this};
+        powerState_.syncAttach(ops, erhaiuart::detected());
 
-        if (attached_) {
+        if (powerState_.uartUp && powerState_.attached && powerState_.powered) {
             drainRx();
             if (kbdHid_) {
                 const uint8_t wantLed = kbdHid_->pendingLedMask();
@@ -395,7 +489,8 @@ void ZhiyuKeyboard::workerLoop()
                 }
             }
         }
-        erhaiuart::wait(gen, attached_ ? 20u : 250u);
+        if (__atomic_load_n(&sleepWanted_, __ATOMIC_SEQ_CST)) continue;
+        erhaiuart::wait(gen, powerState_.attached ? 20u : 250u);
     }
 }
 
@@ -421,11 +516,13 @@ bool ZhiyuKeyboard::start(IOService *provider)
         IOLog("ZhiyuKeyboard: UART2 (0xa88000) bring-up failed\n");
         return false;
     }
+    powerState_.uartUp = true;
 
     auto cleanupStart = [&]() {
         if (tpHid_) { tpHid_->terminate(); tpHid_->detach(this); OSSafeReleaseNULL(tpHid_); }
         if (kbdHid_) { kbdHid_->terminate(); kbdHid_->detach(this); OSSafeReleaseNULL(kbdHid_); }
         erhaiuart::stop();
+        powerState_.uartUp = false;
         erhaiuart::teardownPins();
         IOLockFree(workerLock_);
         workerLock_ = nullptr;
@@ -456,26 +553,44 @@ bool ZhiyuKeyboard::start(IOService *provider)
     }
     thread_deallocate(th);
 
+    const IOReturn pmRc = sm8750power::join(this);
+    pmJoined_ = (pmRc == kIOReturnSuccess);
+    if (!pmJoined_) {
+        PMstop();
+        IOLog("ZhiyuKeyboard: power tree join failed (%#x): keyboard stays active across sleep\n", unsigned(pmRc));
+    }
+
     setName(SM8750_KEYBOARD_SERVICE);
     registerService();
-    IOLog("ZhiyuKeyboard: Lenovo TB378FC magnetic pogo keyboard & clickpad ready (UART2 0xa88000 @ %u)\n",
-          erhaiboard::baud);
+    IOLog("ZhiyuKeyboard: Lenovo TB378FC magnetic pogo keyboard & clickpad ready (UART2 0xa88000 @ %u, pm %#x)\n",
+          erhaiboard::baud, unsigned(pmRc));
     return true;
 }
 
 void ZhiyuKeyboard::stop(IOService *provider)
 {
-    __atomic_store_n(&running_, false, __ATOMIC_RELEASE);
-    erhaiuart::notify();
+    if (pmJoined_) {
+        pmJoined_ = false;
+        PMstop();
+    }
     if (workerLock_) {
+        IOLockLock(workerLock_);
+        __atomic_store_n(&running_, false, __ATOMIC_RELEASE);
+        __atomic_store_n(&sleepWanted_, false, __ATOMIC_SEQ_CST);
+        IOLockWakeup(workerLock_, &sleepWanted_, true);
+        IOLockUnlock(workerLock_);
+        erhaiuart::notify();
         IOLockLock(workerLock_);
         while (!workerExited_) IOLockSleep(workerLock_, &workerExited_, THREAD_UNINT);
         IOLockUnlock(workerLock_);
+    } else {
+        __atomic_store_n(&running_, false, __ATOMIC_RELEASE);
+        erhaiuart::notify();
     }
     gActive_ = nullptr;
     erhaiuart::disarmDetect();
-    erhaiuart::power(false);
     erhaiuart::stop();
+    erhaiuart::power(false);
     erhaiuart::teardownPins();
     if (tpHid_) { tpHid_->terminate(); tpHid_->detach(this); OSSafeReleaseNULL(tpHid_); }
     if (kbdHid_) { kbdHid_->terminate(); kbdHid_->detach(this); OSSafeReleaseNULL(kbdHid_); }

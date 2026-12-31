@@ -73,6 +73,15 @@ def check_board_contract():
     assert cfg['wifi']['default_power_save'] == 0
     assert cfg['input']['pon_vol_down_bit'] == 0x40 and cfg['input']['gpio_vol_up_bit'] == 0x01
     assert cfg['adt']['chosen']['erhai-torch']['u64']['channel-mask'] == 0x09
+    assert 'hall_gpio' not in cfg['sleep'] and 'kbd_gpio' not in cfg['sleep']
+
+    # Verify tools/build boot_arguments() emits power-key + USB-C wake only (no invalid GPIO 31 wake)
+    build_mod = runpy.run_path(str(REPO / 'tools/build'))
+    with tempfile.TemporaryDirectory(prefix='zhiyu-bootargs-') as tmp_dir:
+        boot_args = build_mod['boot_arguments'](Path(tmp_dir), True, reset_after=0).split()
+    assert 'sm8750-sleep-wake=0x5' in boot_args, f'Unexpected sleep wake mask in {boot_args}'
+    assert 'sm8750-policy-lid=0' in boot_args, f'Unexpected policy-lid in {boot_args}'
+    assert not any(a.startswith(('sm8750-sleep-hall-gpio=', 'sm8750-sleep-kbd-gpio=')) for a in boot_args), boot_args
 
     # Protected LUN0 GPT (exact 17 Lenovo partitions ending at LBA 6365607)
     prot = cfg['installer']['protected']

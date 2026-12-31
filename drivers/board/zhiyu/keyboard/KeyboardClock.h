@@ -12,12 +12,13 @@ constexpr uint32_t wrapperVoteMask(unsigned shift) { return 0xfu << shift; }
 constexpr uint32_t seVoteMask(unsigned shift) { return 0xffu << (shift + 4u); }
 
 // Release this SE's GCC vote bit without disturbing unrelated bits (e.g. PCIe0/I2C-hub
-// sharing 0x52008). Wrapper bits are released only if we added them and no SE on the
-// same wrapper remains voted.
+// sharing 0x52008). SE2 belongs exclusively to this driver so engineVoteBit is always
+// cleared; wrapper bits are released only if we added them and no SE on the same
+// wrapper remains voted.
 constexpr uint32_t voteRelease(uint32_t current, uint32_t votesAdded,
                                unsigned wrapperShift, unsigned engineVoteBit)
 {
-    uint32_t next = current & ~(votesAdded & (1u << engineVoteBit));
+    uint32_t next = current & ~(1u << engineVoteBit);
     if ((next & seVoteMask(wrapperShift)) == 0u) {
         next &= ~(votesAdded & wrapperVoteMask(wrapperShift));
     }

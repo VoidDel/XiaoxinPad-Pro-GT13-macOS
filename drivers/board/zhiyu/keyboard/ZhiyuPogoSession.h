@@ -130,4 +130,98 @@ inline size_t buildHostLedCmd(uint8_t subcmd, bool on, uint8_t out[6]) {
     return 6u;
 }
 
+// Portable power & attach state machine for ZhiyuKeyboard (host-testable, zero IOKit deps).
+// Sole owner of UART/power/attach state and held HID key flags across hot-plug and s2idle.
+struct PowerMachine {
+    bool uartUp = false;
+    bool attached = false;
+    bool powered = false;
+    bool kbdDown = false;
+    bool cusDown = false;
+
+    void noteKbdReport(const KbdReport &r) {
+        bool any = r.modifiers != 0u;
+        for (size_t i = 0; i < 6u && !any; ++i) any = r.keys[i] != 0u;
+        kbdDown = any;
+    }
+
+    void noteCuskeyReport(const CuskeyReport &r) {
+        cusDown = (r.usages[0] != 0u) || (r.usages[1] != 0u);
+    }
+
+    template <class Ops>
+    void releaseInput(Ops &ops) {
+        ops.releaseInput(kbdDown, cusDown);
+        kbdDown = false;
+        cusDown = false;
+    }
+
+    template <class Ops>
+    void syncAttach(Ops &ops, bool plugged) {
+        if (!uartUp) {
+            if (powered) {
+                ops.setPower(false);
+                powered = false;
+            }
+            if (attached) {
+                releaseInput(ops);
+                attached = false;
+                ops.publishAttached(false);
+            }
+            return;
+        }
+        if (plugged) {
+            if (!powered) {
+                ops.setPower(true);
+                powered = true;
+                ops.initAttachedDevice();
+            }
+            if (!attached) {
+                attached = true;
+                ops.publishAttached(true);
+            }
+        } else {
+            if (attached || powered) releaseInput(ops);
+            if (powered) {
+                ops.setPower(false);
+                powered = false;
+            }
+            if (attached) {
+                attached = false;
+                ops.publishAttached(false);
+            }
+        }
+    }
+
+    // System sleep (kOff): disarm detect IRQ, stop UART (GIC SPI + DMA + clocks) before cutting
+    // keyboard supply so power-down never injects a BREAK burst into live RX DMA, then release
+    // only held inputs without publishing a spurious detach.
+    template <class Ops>
+    bool suspend(Ops &ops) {
+        ops.disarmDetect();
+        bool ok = true;
+        if (uartUp) {
+            ok = ops.stopUart();
+            if (ok) uartUp = false;
+        }
+        if (powered) {
+            ops.setPower(false);
+            powered = false;
+        }
+        releaseInput(ops);
+        return ok;
+    }
+
+    // System wake (kOn): bring UART back up, re-arm detect IRQ before sampling detect pin, then
+    // reconcile attach/power state (re-initializing MCU if still plugged, or publishing detach
+    // if unplugged during sleep or if UART failed to restart).
+    template <class Ops>
+    bool resume(Ops &ops) {
+        uartUp = ops.startUart();
+        ops.armDetect();
+        syncAttach(ops, ops.detected());
+        return uartUp;
+    }
+};
+
 } // namespace zhiyupogo

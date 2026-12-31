@@ -393,19 +393,29 @@ bool stop() {
         auto interruptState=IOSimpleLockLockDisableInterrupt(irqLock);
         se.set(kSeIrqEn,0);receiver=false;
         IOSimpleLockUnlockEnableInterrupt(irqLock,interruptState);
+        if(irqAttached)(void)armcpu_spi_set_enabled(erhaiboard::uart_spi+32,false);
         if(!quiesce())return false;
-    } else if(halted && !quiesce())return false;
+    } else {
+        if(irqAttached)(void)armcpu_spi_set_enabled(erhaiboard::uart_spi+32,false);
+        if(halted && !quiesce())return false;
+    }
     direction.level(false);txPin.config(0,3,0,false);
     if(originalClockSaved){
         se.set(kSerMClkCfg,savedMClk);se.set(kSerSClkCfg,savedSClk);se.set(kClkSel,savedClkSel);
         if(programmedRcg) {
+            // Linux drivers/clk/qcom/clk-rcg2.c clk_rcg2_shared_disable: park on always-on XO
+            // rather than an unverified boot PLL (e.g. GPLL7) that may be off after s2idle.
             unsigned r=erhaiboard::engine_rcg;
-            for(unsigned i=1;i<4;++i)gcc.set(r+4+4*i,rcg[i]);
-            gcc.set(r+4,rcg[0]);updateClock();programmedRcg=false;
+            gcc.set(r+4,rcg[0]&~0x371fu);
+            (void)updateClock();
+            programmedRcg=false;
         }
         originalClockSaved=false;
     }
-    if(clocked){votes(false);clocked=false;}
+    if(clocked){
+        if(!votes(false))return false;
+        clocked=false;
+    }
     return true;
 }
 void publishDma(IOService *owner){

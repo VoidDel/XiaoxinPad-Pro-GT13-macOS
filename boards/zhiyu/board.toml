@@ -555,11 +555,7 @@ cause_record = true
 panic_record_offset = 0x20100
 
 [sleep]
-# Pogo keyboard plug detect GPIO 31; cover Hall sensor handled via ADSP SSC.
-hall_gpio = 31
-hall_active_low = true
-lid_enabled = false
-kbd_gpio = 31
+# Cover Hall sensor is on ADSP SSC (no AP-side Hall or PDC keyboard wake GPIO).
 sdam_poll_offset = 0x68
 
 [video]

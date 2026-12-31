@@ -31,6 +31,11 @@ static void test_qup1_vote_release_preserves_pcie()
     // If wrapper bits were already set before us (not in votesAdded), never clear them.
     const uint32_t rel3 = voteRelease(cur1, s2, 18u, 24u);
     assert(rel3 == (pcieAndHub | wrap1));
+
+    // Even if UEFI pre-voted s2 (bit 24 absent from votesAdded), s2 belongs solely to
+    // ZhiyuKeyboard and MUST still be released on stop() while preserving pre-voted wrapper bits.
+    const uint32_t rel4 = voteRelease(cur1, 0u, 18u, 24u);
+    assert(rel4 == (pcieAndHub | wrap1));
 }
 
 static void test_qup1_s2_rcg_and_postdiv()
