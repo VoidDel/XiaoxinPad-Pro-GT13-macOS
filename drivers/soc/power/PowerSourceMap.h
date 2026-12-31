@@ -11,21 +11,24 @@ inline int64_t divRoundSigned(int64_t num, int64_t den) {
 
 inline AdapterKind classifyAdapter(const PbmState &b, const Sm8750ChargeContract &c,
                                    const ChargeView &view, uint64_t now, bool contractKnown) {
+    // POWER_SUPPLY_USB_TYPE_PD_PPS (Linux include/linux/power_supply.h).
+    constexpr uint32_t kUsbTypePdPps = 8u;
     if (view.path == PathPump) return AdapterKind::Supervooc;
     if (view.path == PathPps) return AdapterKind::UsbPdPps;
     if (view.path == PathFixed9) return AdapterKind::UsbPd;
     if (view.path == PathQc9) return AdapterKind::QuickCharge;
     if (view.svooc) return AdapterKind::Supervooc;
     if (contractKnown) return c.protocol == SM8750_CONTRACT_PPS ? AdapterKind::UsbPdPps : AdapterKind::UsbPd;
-    if (sm8750_contract_status_fresh(&c, now) && c.connected && c.sink && c.pd) return AdapterKind::UsbPd;
     // USB property 7 (USB_ADAP_TYPE) is authoritative on this firmware (ChargeFacts.h);
     // USB property 11 (USB_REAL_TYPE) also reports HVDCP 0x80..0x82; property 6 is fallback.
     const uint32_t adap = pagani_bm_has(&b, PbmUsbAdapter) ? uint32_t(b.value[PbmUsbAdapter]) : 0;
-    const uint32_t real = pagani_bm_has(&b, PbmUsbRealType) ? uint32_t(b.value[PbmUsbRealType]) : 0;
     const uint32_t type = adap ? adap : (pagani_bm_has(&b, PbmUsbType) ? uint32_t(b.value[PbmUsbType]) : 0);
+    if (sm8750_contract_status_fresh(&c, now) && c.connected && c.sink && c.pd)
+        return type == kUsbTypePdPps ? AdapterKind::UsbPdPps : AdapterKind::UsbPd;
+    const uint32_t real = pagani_bm_has(&b, PbmUsbRealType) ? uint32_t(b.value[PbmUsbRealType]) : 0;
     if ((adap >= 0x80u && adap <= 0x82u) || (real >= 0x80u && real <= 0x82u)) return AdapterKind::QuickCharge;
     switch (type) {
-        case 8: return AdapterKind::UsbPdPps;
+        case kUsbTypePdPps: return AdapterKind::UsbPdPps;
         case 6: case 7: case 17: return AdapterKind::UsbPd;
         case 2: case 9: return AdapterKind::Dedicated;
         case 3: return AdapterKind::UsbCdp;

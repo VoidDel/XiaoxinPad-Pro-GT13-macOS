@@ -375,6 +375,29 @@ static void testSohMapping() {
     puts("SOH mapping: absent, 100, 92, and out-of-range (0 / >100) rejected");
 }
 
+static void testPdPpsWithoutUcsiContract() {
+    const uint64_t now = 10000;
+    // UCSI reports PD sink connected without GET_PDOS (contractKnown == false).
+    Sm8750ChargeContract c = makeContract(now, true, 0, 0, 0);
+    ChargeView view;
+    view.modelKnown = true;
+    view.online = true;
+
+    PbmState pps = makeBattery(4507000, -4401000, true, 9864000, 12000, 8);
+    PowerValues p = mapPower(pps, c, view, now);
+    assert(p.valid && !p.contractKnown && p.adapterKind == AdapterKind::UsbPdPps);
+    assert(p.description && strcmp(p.description, "PD PPS") == 0);
+
+    const uint32_t pdTypes[] = {7u, 0u};
+    for (uint32_t adap : pdTypes) {
+        PbmState pd = makeBattery(4000000, -1500000, true, 9000000, 1500000, adap);
+        p = mapPower(pd, c, view, now);
+        assert(p.valid && !p.contractKnown && p.adapterKind == AdapterKind::UsbPd);
+        assert(p.description && strcmp(p.description, "PD") == 0);
+    }
+    puts("UCSI PD without PDO list: preserves PD PPS (8) and keeps PD (7/0)");
+}
+
 int main() {
     testOffline();
     testSupervoocPump();
@@ -386,5 +409,6 @@ int main() {
     testLimitHeld();
     testLenovoPdPpsIbus();
     testSohMapping();
+    testPdPpsWithoutUcsiContract();
     return 0;
 }
