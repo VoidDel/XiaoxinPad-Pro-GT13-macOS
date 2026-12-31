@@ -22,40 +22,45 @@
  * 20 mV, bits 15:0, and current in 50 mA, bits 23:16) and 36 its PPS current grant (mA, 0 when it gave none). Battery 11 is the charge current rating (uA);
  * OPLUS 30 and 40 are the gauge authentication results (1: genuine). The OPLUS battery properties 25 and 26 are write-only commands
  * there and are never read. */
-static const struct {uint8_t opcode, oplus, qti, flags;} kFields[PbmFields] = {
-    [PbmStatus] = {PBM_OP_BATTERY_GET, 0, 0, 0},
-    [PbmPresent] = {PBM_OP_BATTERY_GET, 2, 2, 0},
-    [PbmCapacity] = {PBM_OP_BATTERY_GET, 4, 4, 0},
-    [PbmVoltage] = {PBM_OP_BATTERY_GET, 7, 7, 0},
-    [PbmCurrent] = {PBM_OP_BATTERY_GET, 9, 9, 0},
-    [PbmChargeType] = {PBM_OP_BATTERY_GET, 3, 3, 0},
-    [PbmChargeLimit] = {PBM_OP_BATTERY_GET, 10, 10, 0},
-    [PbmHealth] = {PBM_OP_BATTERY_GET, 1, 1, F_SLOW},
-    [PbmTemperature] = {PBM_OP_BATTERY_GET, 12, 13, F_LAYOUT},
-    [PbmChargeCounter] = {PBM_OP_BATTERY_GET, 14, 15, F_LAYOUT},
-    [PbmTimeToFull] = {PBM_OP_BATTERY_GET, 19, 20, F_LAYOUT},
-    [PbmTimeToEmpty] = {PBM_OP_BATTERY_GET, 20, 21, F_LAYOUT},
-    [PbmChargeEnable] = {PBM_OP_BATTERY_GET, 24, NA, F_LAYOUT},
-    [PbmCycles] = {PBM_OP_BATTERY_GET, 15, 16, F_LAYOUT | F_SLOW},
-    [PbmDesign] = {PBM_OP_BATTERY_GET, 16, 17, F_LAYOUT | F_SLOW},
-    [PbmFull] = {PBM_OP_BATTERY_GET, 17, 18, F_LAYOUT | F_SLOW},
-    [PbmUsbOnline] = {PBM_OP_USB_GET, 0, 0, 0},
-    [PbmUsbVoltage] = {PBM_OP_USB_GET, 1, 1, 0},
-    [PbmUsbCurrent] = {PBM_OP_USB_GET, 3, 3, 0},
-    [PbmUsbCurrentMax] = {PBM_OP_USB_GET, 4, 4, 0},
-    [PbmUsbInputLimit] = {PBM_OP_USB_GET, 5, 5, 0},
-    [PbmUsbType] = {PBM_OP_USB_GET, 6, 6, 0},
-    [PbmUsbAdapter] = {PBM_OP_USB_GET, 7, 7, 0},
-    [PbmUsbRealType] = {PBM_OP_USB_GET, 11, 11, 0},
-    [PbmProbe12] = {PBM_OP_BATTERY_GET, 12, 12, F_PROBE},
-    [PbmProbe13] = {PBM_OP_BATTERY_GET, 13, 13, F_PROBE},
-    [PbmChargeLimitMax] = {PBM_OP_BATTERY_GET, 11, 11, F_SLOW},
-    [PbmAuth] = {PBM_OP_BATTERY_GET, 30, NA, F_LAYOUT | F_SLOW},
-    [PbmHmac] = {PBM_OP_BATTERY_GET, 40, NA, F_LAYOUT | F_SLOW},
-    [PbmUsbCid] = {PBM_OP_USB_GET, 21, NA, F_LAYOUT},
-    [PbmUsbFastType] = {PBM_OP_USB_GET, 26, NA, F_LAYOUT},
-    [PbmUsbPpsStatus] = {PBM_OP_USB_GET, 33, NA, F_LAYOUT},
-    [PbmUsbPpsMax] = {PBM_OP_USB_GET, 36, NA, F_LAYOUT},
+/* Lenovo TB378FC (ZUXOS qti_battery_charger.ko): battery 0..20 and USB 0..11 match OPLUS numbering, battery 24 is
+ * charge_control_en (inverted semantics, not read as BATT_CHG_EN), and HQ opcode 0x60 property 47 (0x2f) is ibus_total (mA). */
+_Static_assert(PbmFields <= 64, "PbmState.valid bitmask holds at most 64 fields");
+
+static const struct {uint8_t opcode, oplus, qti, lenovo, flags;} kFields[PbmFields] = {
+    [PbmStatus] = {PBM_OP_BATTERY_GET, 0, 0, 0, 0},
+    [PbmPresent] = {PBM_OP_BATTERY_GET, 2, 2, 2, 0},
+    [PbmCapacity] = {PBM_OP_BATTERY_GET, 4, 4, 4, 0},
+    [PbmVoltage] = {PBM_OP_BATTERY_GET, 7, 7, 7, 0},
+    [PbmCurrent] = {PBM_OP_BATTERY_GET, 9, 9, 9, 0},
+    [PbmChargeType] = {PBM_OP_BATTERY_GET, 3, 3, 3, 0},
+    [PbmChargeLimit] = {PBM_OP_BATTERY_GET, 10, 10, 10, 0},
+    [PbmHealth] = {PBM_OP_BATTERY_GET, 1, 1, 1, F_SLOW},
+    [PbmTemperature] = {PBM_OP_BATTERY_GET, 12, 13, 12, F_LAYOUT},
+    [PbmChargeCounter] = {PBM_OP_BATTERY_GET, 14, 15, 14, F_LAYOUT},
+    [PbmTimeToFull] = {PBM_OP_BATTERY_GET, 19, 20, 19, F_LAYOUT},
+    [PbmTimeToEmpty] = {PBM_OP_BATTERY_GET, 20, 21, 20, F_LAYOUT},
+    [PbmChargeEnable] = {PBM_OP_BATTERY_GET, 24, NA, NA, F_LAYOUT},
+    [PbmCycles] = {PBM_OP_BATTERY_GET, 15, 16, 15, F_LAYOUT | F_SLOW},
+    [PbmDesign] = {PBM_OP_BATTERY_GET, 16, 17, 16, F_LAYOUT | F_SLOW},
+    [PbmFull] = {PBM_OP_BATTERY_GET, 17, 18, 17, F_LAYOUT | F_SLOW},
+    [PbmUsbOnline] = {PBM_OP_USB_GET, 0, 0, 0, 0},
+    [PbmUsbVoltage] = {PBM_OP_USB_GET, 1, 1, 1, 0},
+    [PbmUsbCurrent] = {PBM_OP_USB_GET, 3, 3, 3, 0},
+    [PbmUsbCurrentMax] = {PBM_OP_USB_GET, 4, 4, 4, 0},
+    [PbmUsbInputLimit] = {PBM_OP_USB_GET, 5, 5, 5, 0},
+    [PbmUsbType] = {PBM_OP_USB_GET, 6, 6, 6, 0},
+    [PbmUsbAdapter] = {PBM_OP_USB_GET, 7, 7, 7, 0},
+    [PbmUsbRealType] = {PBM_OP_USB_GET, 11, 11, 11, 0},
+    [PbmProbe12] = {PBM_OP_BATTERY_GET, 12, 12, NA, F_PROBE},
+    [PbmProbe13] = {PBM_OP_BATTERY_GET, 13, 13, NA, F_PROBE},
+    [PbmChargeLimitMax] = {PBM_OP_BATTERY_GET, 11, 11, 11, F_SLOW},
+    [PbmAuth] = {PBM_OP_BATTERY_GET, 30, NA, NA, F_LAYOUT | F_SLOW},
+    [PbmHmac] = {PBM_OP_BATTERY_GET, 40, NA, NA, F_LAYOUT | F_SLOW},
+    [PbmUsbCid] = {PBM_OP_USB_GET, 21, NA, NA, F_LAYOUT},
+    [PbmUsbFastType] = {PBM_OP_USB_GET, 26, NA, NA, F_LAYOUT},
+    [PbmUsbPpsStatus] = {PBM_OP_USB_GET, 33, NA, NA, F_LAYOUT},
+    [PbmUsbPpsMax] = {PBM_OP_USB_GET, 36, NA, NA, F_LAYOUT},
+    [PbmHqIbusTotal] = {PBM_OP_HQ_GET, NA, NA, 47, F_LAYOUT},
 };
 
 static void header(uint8_t *out, uint32_t type, uint32_t opcode)
@@ -88,6 +93,7 @@ static int layout_known(const PbmState *b) {return b->layout != PbmLayoutUnknown
 uint32_t pagani_bm_property(const PbmState *b, int field)
 {
     if (field < 0 || field >= PbmFields) return NA;
+    if (b->layout == PbmLayoutLenovo) return kFields[field].lenovo;
     return b->layout == PbmLayoutQti ? kFields[field].qti : kFields[field].oplus;
 }
 

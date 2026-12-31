@@ -223,6 +223,21 @@ int main() {
     assert(!published->externalConnected() && published->atCriticalLevel());
     assert(getPMRootDomain()->emergencies == emergBefore + 3);
 
+    // Lenovo HQ ibus_total keeps ExternalChargeCapable true even when buck-only PbmUsbCurrent is 0.
+    PbmState hq = makeBattery(4400000, 100000, true);
+    hq.value[PbmStatus] = 2;
+    hq.value[PbmUsbCurrent] = 0;
+    hq.value[PbmUsbCurrentMax] = 0;
+    hq.value[PbmHqIbusTotal] = 2500;
+    hq.valid |= pagani_bm_bit(PbmHqIbusTotal);
+    view.online = true;
+    view.limitHeld = false;
+    assert(publish(&owner, hq, contract, view, 205000));
+    assert(published->externalChargeCapable());
+    hq.value[PbmHqIbusTotal] = 0;
+    assert(publish(&owner, hq, contract, view, 205100));
+    assert(!published->externalChargeCapable());
+
     puts("PowerSource: ChargerData NotChargingReason is 64-bit, resets on release/stale, and announces at bounded rate");
     return 0;
 }

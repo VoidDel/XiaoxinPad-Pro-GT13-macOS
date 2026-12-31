@@ -317,6 +317,33 @@ static void testLimitHeld() {
     puts("limit hold: charging off, toFull=65535, NotChargingReason bit 24 only while online");
 }
 
+static void testLenovoPdPpsIbus() {
+    const uint64_t now = 10000;
+    // Live TB378FC PD PPS capture: main buck IBUS reads 12000 uA while dual NX8530 pumps carry charge;
+    // HQ 0x60/47 (PbmHqIbusTotal) reports total input current in mA (2450 mA at 9.864 V = 24167 mW).
+    PbmState b = makeBattery(4507000, -4401000, true, 9864000, 12000, 8);
+    b.value[PbmHqIbusTotal] = 2450;
+    b.valid |= pagani_bm_bit(PbmHqIbusTotal);
+    Sm8750ChargeContract c = {};
+    ChargeView view;
+    view.modelKnown = true;
+    view.online = true;
+    view.enabled = true;
+    PowerValues p = mapPower(b, c, view, now);
+    assert(p.valid && p.online && p.charging);
+    assert(p.systemVoltageInMv == 9864);
+    assert(p.systemCurrentInMa == 2450);
+    assert(p.systemPowerInMw == 24167);
+    assert(p.batteryPowerMw == 19835);
+    assert(p.systemLoadMw == 4332);
+
+    // Negative HQ IBUS reading clamps safely to 0.
+    b.value[PbmHqIbusTotal] = -50;
+    p = mapPower(b, c, view, now);
+    assert(p.systemCurrentInMa == 0 && p.systemPowerInMw == 0 && p.systemLoadMw == 0);
+    puts("Lenovo HQ ibus_total: overrides buck-only IBUS in mA, clamps negative");
+}
+
 int main() {
     testOffline();
     testSupervoocPump();
@@ -326,5 +353,6 @@ int main() {
     testBasePaths();
     testCycleCount();
     testLimitHeld();
+    testLenovoPdPpsIbus();
     return 0;
 }

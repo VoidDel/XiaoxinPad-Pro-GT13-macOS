@@ -13,10 +13,12 @@
  * Property numbers. Qualcomm's charger firmware numbers the battery properties in one list; vendors insert their own. The OPLUS list
  * (OnePlus 13T kernel facts: oplus_hal_adsp.h battery_property_id) has temperature at 12, charge counter 14, cycles 15, design 16, full
  * 17, time to full 19, time to empty 20 and BATT_CHG_EN at 24; the newer Qualcomm list (sheng's Xiaomi firmware) has one more before the
- * temperature (constant charge current, 12), so everything from the temperature on is one higher. Both agree on 0..11 and on the USB
- * properties. The first cycle reads properties 12 and 13 as probes: an OPLUS firmware answers 12 with a temperature and 13 with the
- * battery technology (a small enum), a Qualcomm one 13 with the temperature. Until the layout is known the fields that depend on it are
- * not read, and a write of a vendor property is never sent before it is known to be OPLUS. */
+ * temperature (constant charge current, 12), so everything from the temperature on is one higher. Lenovo TB378FC (qti_battery_charger.ko)
+ * shares 0..20 with the OPLUS numbering, omits OPLUS vendor properties (battery 24 is charge_control_en with inverted semantics), and
+ * exposes total USB input current including its dual NX8530 charge pumps via HQ opcode 0x60 property 47 (ibus_total, mA). Both OPLUS and
+ * Qualcomm agree on 0..11 and on the USB properties. The first cycle reads properties 12 and 13 as probes: an OPLUS firmware answers 12
+ * with a temperature and 13 with the battery technology (a small enum), a Qualcomm one 13 with the temperature. Until the layout is known
+ * the fields that depend on it are not read, and a write of a vendor property is never sent before it is known to be OPLUS. */
 #ifndef PAGANI_BATTERY_BATTMGR_H
 #define PAGANI_BATTERY_BATTMGR_H
 #include <stdint.h>
@@ -33,13 +35,14 @@ extern "C" {
 #define PBM_OP_BATTERY_SET 0x31u
 #define PBM_OP_USB_GET 0x32u
 #define PBM_OP_USB_SET 0x33u
+#define PBM_OP_HQ_GET 0x60u         /* Lenovo/Huaqin HQ telemetry get (qti_battery_charger.ko battery_chg_probe) */
 #define PBM_REQUEST_BYTES 24u
 #define PBM_NOTIFY_REQUEST_BYTES 28u
 #define PBM_MESSAGE_MAX 64u         /* the longest message this codec reads (answers are 24 bytes, notifications 16) */
 #define PBM_PENDING_SETS 4u
 
 /* Property layouts. */
-enum {PbmLayoutUnknown = 0, PbmLayoutOplus = 1, PbmLayoutQti = 2};
+enum {PbmLayoutUnknown = 0, PbmLayoutOplus = 1, PbmLayoutQti = 2, PbmLayoutLenovo = 3};
 
 /* Property numbers this driver writes (stable in both layouts unless noted). */
 enum {
@@ -74,6 +77,7 @@ enum {
     PbmTemperature, PbmChargeCounter, PbmTimeToFull, PbmTimeToEmpty, PbmChargeEnable, PbmCycles, PbmDesign, PbmFull,
     PbmUsbOnline, PbmUsbVoltage, PbmUsbCurrent, PbmUsbCurrentMax, PbmUsbInputLimit, PbmUsbType, PbmUsbAdapter, PbmUsbRealType,
     PbmProbe12, PbmProbe13, PbmChargeLimitMax, PbmAuth, PbmHmac, PbmUsbCid, PbmUsbFastType, PbmUsbPpsStatus, PbmUsbPpsMax,
+    PbmHqIbusTotal,
     PbmFields
 };
 

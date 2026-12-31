@@ -93,8 +93,13 @@ inline PowerValues mapPower(const PbmState &b, const Sm8750ChargeContract &c, co
     if (p.online && !(view.pump && view.pumpMv && view.pumpMa)) {
         p.systemVoltageInMv = (pagani_bm_has(&b, PbmUsbVoltage) && v[PbmUsbVoltage] > 0)
             ? uint32_t(v[PbmUsbVoltage] / 1000) : 0;
-        p.systemCurrentInMa = (pagani_bm_has(&b, PbmUsbCurrent) && v[PbmUsbCurrent] > 0)
-            ? uint32_t(v[PbmUsbCurrent] / 1000) : 0;
+        // Lenovo TB378FC qti_battery_charger.ko reads total input current (mA) via HQ 0x60/47 (ibus_total).
+        if (pagani_bm_has(&b, PbmHqIbusTotal)) {
+            p.systemCurrentInMa = v[PbmHqIbusTotal] > 0 ? uint32_t(v[PbmHqIbusTotal]) : 0;
+        } else {
+            p.systemCurrentInMa = (pagani_bm_has(&b, PbmUsbCurrent) && v[PbmUsbCurrent] > 0)
+                ? uint32_t(v[PbmUsbCurrent] / 1000) : 0;
+        }
         p.systemPowerInMw = (uint64_t(p.systemVoltageInMv) * p.systemCurrentInMa + 500ULL) / 1000ULL;
     }
     p.batteryPowerMw = divRoundSigned(int64_t(p.voltageMv) * int64_t(p.amperageMa), 1000);

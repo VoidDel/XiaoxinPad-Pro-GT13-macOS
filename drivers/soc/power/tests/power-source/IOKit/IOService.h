@@ -140,6 +140,7 @@ class IOPMPowerSource : public IOService {
     std::map<std::string, OSObject *> psProperties_;
     bool charging_ = false;
     bool external_ = false;
+    bool chargeCapable_ = false;
     bool warn_ = false;
     bool critical_ = false;
 public:
@@ -161,7 +162,8 @@ public:
     void setBatteryInstalled(bool) {}
     void setExternalConnected(bool value) { external_ = value; }
     bool externalConnected() const { return external_; }
-    void setExternalChargeCapable(bool) {}
+    void setExternalChargeCapable(bool value) { chargeCapable_ = value; }
+    bool externalChargeCapable() const { return chargeCapable_; }
     void setIsCharging(bool value) { charging_ = value; }
     bool isCharging() const { return charging_; }
     void setAtWarnLevel(bool value) { warn_ = value; }

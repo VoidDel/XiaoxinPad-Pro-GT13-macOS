@@ -115,7 +115,6 @@ def check_generators(out: Path):
 
 
 def check_cpp_tests(out: Path):
-    print('[3/5] Compiling and executing 14 C/C++17 ASan+UBSan host unit tests...')
     cxx = ['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
            '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
     cc = ['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
@@ -133,6 +132,18 @@ def check_cpp_tests(out: Path):
          ['-Idrivers/soc/torch', '-Idrivers/common/include']),
         (cxx, 'zhiyu_sdhc_host', ['drivers/common/ramblock/tests/zhiyu_sdhc_host.cpp'], []),
         (cxx, 'zhiyu_charge_limit', ['drivers/soc/power/tests/zhiyu_charge_limit.cpp'], []),
+        (cc, 'power_battmgr_host', ['drivers/soc/power/protocol/BatteryBattmgr.c',
+                                    'drivers/soc/power/protocol/Test/battmgr.c'],
+         ['-Idrivers/soc/power/protocol']),
+        (cc, 'power_wire_host', ['drivers/soc/power/protocol/BatteryBattmgr.c',
+                                 'drivers/soc/power/tests/wire.c'],
+         ['-Idrivers/soc/power/protocol']),
+        (cxx, 'power_reserve_host', ['drivers/soc/power/tests/reserve.cpp'], ['-Idrivers/soc/power']),
+        (cxx, 'power_telemetry_host', ['drivers/soc/power/tests/telemetry.cpp'],
+         [f'-I{out}', '-Idrivers/soc/power', '-Idrivers/soc/power/protocol', '-Idrivers/soc/power/Sm8750Power']),
+        (cxx, 'power_source_host', ['drivers/soc/power/tests/power-source/power_source.cpp'],
+         [f'-I{out}', '-Idrivers/soc/power', '-Idrivers/soc/power/protocol', '-Idrivers/soc/power/Sm8750Power',
+          '-Idrivers/soc/power/tests/power-source']),
         (cxx, 'test_persist_mac', ['drivers/soc/ufs/tests/test_persist_mac.cpp'], []),
         (cxx, 'speaker_route', ['drivers/soc/audio/tests/speaker_route.cpp'], [f'-I{out}', '-Idrivers/soc/audio', '-Idrivers/common/include']),
         (cc, 'zhiyu_mfc_host', ['drivers/soc/audio/tests/zhiyu_mfc_host.c',
@@ -141,6 +152,7 @@ def check_cpp_tests(out: Path):
          [f'-I{out}', '-Idrivers/soc/audio/Sm8750Audio']),
         (cxx, 'thermal_channels', ['drivers/soc/thermal/tests/channels.cpp'], [f'-I{out}', '-Idrivers/soc/thermal', '-Idrivers/common/include']),
     ]
+    print(f'[3/5] Compiling and executing {len(tests)} C/C++17 ASan+UBSan host unit tests...')
     for compiler, name, srcs, flags in tests:
         exe = out / name
         run([*compiler, *flags, *srcs, '-o', str(exe)])

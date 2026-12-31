@@ -5,10 +5,10 @@
 #include "BatteryBattmgr.h"
 #include "BatteryText.h"
 
-static inline void erhai_battery_init(PbmState *state)
+static inline void erhai_battery_init(PbmState *state, uint8_t layout)
 {
     pagani_bm_init(state);
-    state->layout = PbmLayoutOplus;
+    state->layout = layout;
 }
 
 static inline int erhai_battery_receive(PbmState *state, const uint8_t *data, uint32_t length)
@@ -22,7 +22,7 @@ static inline int erhai_battery_receive(PbmState *state, const uint8_t *data, ui
         if (op == PBM_OP_NOTIFY && type == PBM_TYPE_NOTIFY && length == 16)
             return pagani_bm_receive(state, data, length);
         if (type == PBM_TYPE_REQUEST && length == PBM_REQUEST_BYTES) {
-            if (op == PBM_OP_BATTERY_GET || op == PBM_OP_USB_GET)
+            if (op == PBM_OP_BATTERY_GET || op == PBM_OP_USB_GET || op == PBM_OP_HQ_GET)
                 return pagani_bm_receive(state, data, length);
             if ((op == PBM_OP_BATTERY_SET || op == PBM_OP_USB_SET) &&
                 state->set_in_flight && pbat_le32(data + 12) == state->flight.property)

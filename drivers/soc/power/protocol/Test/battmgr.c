@@ -9,11 +9,11 @@
 #include "../BatteryText.h"
 
 typedef struct {
-    int layout;                     /* PbmLayoutOplus or PbmLayoutQti */
-    int32_t battery[64], usb[128];
+    int layout;                     /* PbmLayoutOplus, PbmLayoutQti, or PbmLayoutLenovo */
+    int32_t battery[64], usb[128], hq[64];
     uint64_t battery_fail;          /* bit per battery property answered with an error */
     uint32_t set_result;
-    unsigned asked_battery[64], asked_usb[128];
+    unsigned asked_battery[64], asked_usb[128], asked_hq[64];
     uint32_t set_op[16], set_prop[16], set_value[16];
     unsigned sets;
 } Fw;
@@ -57,6 +57,10 @@ static uint32_t fw_answer(Fw *f, const uint8_t *request, uint8_t *out)
         CHECK(property < 128);
         f->asked_usb[property]++;
         answer = (uint32_t)f->usb[property];
+    } else if (opcode == PBM_OP_HQ_GET) {
+        CHECK(property < 64);
+        f->asked_hq[property]++;
+        answer = (uint32_t)f->hq[property];
     } else {
         CHECK(opcode == PBM_OP_BATTERY_SET || opcode == PBM_OP_USB_SET);
         CHECK(f->sets < 16);
@@ -94,7 +98,11 @@ static unsigned run_cycle(PbmState *b, Fw *f)
     return n;
 }
 
-static void clear_asked(Fw *f) {memset(f->asked_battery, 0, sizeof f->asked_battery); memset(f->asked_usb, 0, sizeof f->asked_usb);}
+static void clear_asked(Fw *f) {
+    memset(f->asked_battery, 0, sizeof f->asked_battery);
+    memset(f->asked_usb, 0, sizeof f->asked_usb);
+    memset(f->asked_hq, 0, sizeof f->asked_hq);
+}
 
 static void test_probes(void)
 {
@@ -427,6 +435,31 @@ static void test_external(void)
     CHECK(pagani_bm_has(&b, PbmTemperature) && pagani_bm_has(&b, PbmFull));
 }
 
+static void test_lenovo_hq_ibus(void)
+{
+    Fw f;
+    PbmState b;
+    fw_battery(&f, PbmLayoutLenovo);
+    f.battery[24] = 0;      /* Lenovo charge_control_en: 0 means normal charging, must never be read as BATT_CHG_EN */
+    f.hq[47] = 2450;        /* HQ 0x60/47: ibus_total in mA */
+    pagani_bm_init(&b);
+    b.layout = PbmLayoutLenovo;
+    pagani_bm_refresh(&b, 1);
+    run_cycle(&b, &f);
+    CHECK(f.asked_battery[12] == 1 && f.asked_battery[14] == 1 && f.asked_battery[15] == 1);
+    CHECK(f.asked_battery[16] == 1 && f.asked_battery[17] == 1 && f.asked_battery[19] == 1 && f.asked_battery[20] == 1);
+    CHECK(f.asked_battery[24] == 0 && f.asked_battery[30] == 0 && f.asked_battery[40] == 0);
+    CHECK(f.asked_usb[21] == 0 && f.asked_usb[26] == 0 && f.asked_usb[33] == 0 && f.asked_usb[36] == 0);
+    CHECK(f.asked_hq[47] == 1);
+    CHECK(!pagani_bm_has(&b, PbmChargeEnable) && pagani_bm_property(&b, PbmChargeEnable) == 0xff);
+    CHECK(pagani_bm_has(&b, PbmHqIbusTotal) && b.value[PbmHqIbusTotal] == 2450);
+    CHECK(b.value[PbmTemperature] == 2950 && b.value[PbmCycles] == 37);
+    /* OPLUS vendor writes stay refused; standard ChargeControlLimit (10) is permitted. */
+    CHECK(pagani_bm_set(&b, PBM_OP_BATTERY_SET, PbmPropOplusChargeEnable, 1, 9) == -2);
+    CHECK(pagani_bm_set(&b, PBM_OP_USB_SET, PbmPropOplusPpsVolt, 8400, 9) == -2);
+    CHECK(pagani_bm_set(&b, PBM_OP_BATTERY_SET, PbmPropChargeControlLimit, 9400000, 9) == 0);
+}
+
 int main(void)
 {
     test_probes();
@@ -438,6 +471,7 @@ int main(void)
     test_messages();
     test_timeouts();
     test_external();
+    test_lenovo_hq_ibus();
     printf("PASS battery manager: %u checks\n", checks);
     return 0;
 }

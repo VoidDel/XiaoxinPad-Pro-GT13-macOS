@@ -162,7 +162,7 @@ public:
         setBatteryInstalled(v[PbmPresent] != 0);
         const auto r = erhaipower::reserve(reserveState, p, now);
         setExternalConnected(r.external);
-        setExternalChargeCapable(online && ((pagani_bm_has(&b, PbmUsbCurrent) && v[PbmUsbCurrent] > 0)
+        setExternalChargeCapable(online && (p.systemCurrentInMa > 0
             || (pagani_bm_has(&b, PbmUsbCurrentMax) && v[PbmUsbCurrentMax] > 0)
             || charging || (sm8750_contract_status_fresh(&c, now) && c.connected && c.sink)));
         setIsCharging(charging);

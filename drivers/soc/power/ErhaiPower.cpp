@@ -336,7 +336,7 @@ static void reset(uint32_t epoch, uint32_t pd, bool ready) {
     bzero(&session, offsetof(Session, model));
     relinkAt = 0;
     session.epoch = epoch; session.pd = pd; session.ready = ready;
-    erhai_battery_init(&session.battery);
+    erhai_battery_init(&session.battery, ERHAI_BATTERY_LAYOUT_LENOVO ? PbmLayoutLenovo : PbmLayoutOplus);
     session.battery.external = gaugeAddress ? gaugeFields() : 0;
     if (gaugeAddress) session.battery.external |= gaugeAuthFields();
     gaugeAuth.publish(session.battery);
@@ -380,6 +380,7 @@ static const struct { const char *name; int id; bool signedValue; } measurements
     {"ExternalOnline", PbmUsbOnline, false},
     {"VBUSMicrovolts", PbmUsbVoltage, false},
     {"IBUSMicroamps", PbmUsbCurrent, true},
+    {"IBUSTotalMA", PbmHqIbusTotal, true},
     {"USBCurrentMaxUA", PbmUsbCurrentMax, false},
     {"USBInputLimitRaw", PbmUsbInputLimit, false},
     {"USBType", PbmUsbType, false},
